@@ -30,18 +30,7 @@ case "$1" in
     python3 -I tests/age/lifetimes.py --program "$AGE_OUT/codec/release/driver" --workspace "$AGE_OUT/lifetimes"
     ;;
   primitives)
-    python3 -I - <<'PY'
-import json,os,pathlib,subprocess,sys
-root=pathlib.Path(os.environ['AGE_ROOT']); out=pathlib.Path(os.environ['AGE_OUT'])
-state=json.loads((root/'.wolf-bin/toolchain.json').read_text())
-std=pathlib.Path(state['std']).parent
-cmd=[sys.executable,'-I',str(std/'docs/dw03-witness/run-selected.py'),str(std),str(out/'primitive-postures'),'--wolf',state['wolf'],'--lupin',state['lupin'],'--all-selected','--tiers','checked,native,lupin,release']
-process=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
-for line in process.stdout:
- if line.startswith('PASS ') and ' unsupported' in line: line='UNSUPPORTED '+line[5:]
- print(line,end='',flush=True)
-sys.exit(process.wait())
-PY
+    python3 -I tools/age-witness/postures.py
     ;;
   *) exit 2 ;;
 esac
