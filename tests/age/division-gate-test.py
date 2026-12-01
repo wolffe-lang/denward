@@ -47,6 +47,9 @@ def main():
     if a.require_wired and 'division-gate.py' not in (ROOT / 'tools/capture-age-code.py').read_text():
         print('FAIL release-division-gate-wired', flush=True)
         return 1
+    if a.require_wired and 'capture-age-code.py' not in (ROOT / 'tools/gate.py').read_text():
+        print('FAIL release-division-gate-in-native-suite', flush=True)
+        return 1
     return 0
 
 
