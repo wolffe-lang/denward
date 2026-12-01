@@ -2,7 +2,7 @@
 set -eu
 : "${MANIFEST_ROOT:?}" "${MANIFEST_OUT:?}" "${AGE_ENGINE:?}" "${MANIFEST_LANE:?}" "${MANIFEST_CPUS:?}"
 mkdir -p "$MANIFEST_OUT/tmp" "$MANIFEST_OUT/taskset"
-exec "$AGE_ENGINE" run --rm --network none --memory 12g --pids-limit 2048 \
+exec "$AGE_ENGINE" run --rm --network none --memory 12g --memory-swap 12g --pids-limit 2048 \
   --volume "$MANIFEST_LANE:$MANIFEST_LANE" \
   --volume "$MANIFEST_OUT/taskset:/work/notes/s263-evidence" \
   --workdir "$MANIFEST_ROOT" \
