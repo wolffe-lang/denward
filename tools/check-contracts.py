@@ -70,7 +70,18 @@ def main():
     command_pkg = (ROOT / 'src/wolf.pkg').read_text()
     cli_pkg = (ROOT / 'src/cli/wolf.pkg').read_text()
     require(imports == {'cli', 'std.str as text'} and re.search(r'capabilities:\s*\[env\]', command_pkg) and re.search(r'capabilities:\s*\[\]', cli_pkg) and 'deps:' not in command_pkg + cli_pkg, 'K19-refusal-shell-closed-import-boundary')
-    print('CONTRACT-RESULT rows=19 failures=0')
+    # A container's memory limit is only a limit when swap cannot extend it.
+    limits = []
+    for name in tracked:
+        if not name.startswith('tools/') or name == 'tools/check-contracts.py' or not (ROOT / name).is_file():
+            continue
+        for line in (ROOT / name).read_text(errors='replace').splitlines():
+            memory = re.findall(r"--memory['\",\s]+([^\s'\",\\]+)", line)
+            if memory:
+                swap = re.findall(r"--memory-swap['\",\s]+([^\s'\",\\]+)", line)
+                limits.append(len(memory) == 1 and swap == memory)
+    require(limits and all(limits), 'K20-rig-memory-swap-equals-memory')
+    print('CONTRACT-RESULT rows=20 failures=0')
 
 
 if __name__ == '__main__':
