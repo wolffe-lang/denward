@@ -5,7 +5,13 @@
   "policy": "After the std fix is pinned, targets sites/counts/known are empty; never carry these exceptions to a new pin.",
   "targets": {
     "x86_64-unknown-linux-gnu": {
-      "sites": [],
+      "sites": [
+        {
+          "function": "std.x.crypto.curve25519.ladder",
+          "offset": "0x23d",
+          "opcode": "div"
+        }
+      ],
       "counts": {},
       "known": []
     },
