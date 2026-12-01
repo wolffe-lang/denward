@@ -20,7 +20,7 @@ def require(ok, name):
 
 def main():
     pins = tomllib.loads((ROOT / 'wolf-toolchain.toml').read_text())
-    require(pins['wolf']['version'] == '0.2.39' and pins['lupin']['version'] == '0.1.61', 'K01-paired-pins')
+    require(pins['wolf']['version'] == '0.2.42' and pins['lupin']['version'] == '0.1.63', 'K01-paired-pins')
     require(all(re.fullmatch('[0-9a-f]{64}', pins[k][p]) for k in ['wolf', 'lupin'] for p in ['aarch64-apple-darwin', 'x86_64-unknown-linux-gnu']), 'K02-release-digests')
     require(re.fullmatch('[0-9a-f]{40}', pins['std']['rev']) and re.fullmatch('[0-9a-f]{40}', pins['std']['tree']), 'K03-std-pin')
     hashes = {'LICENSE': '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986', 'LICENSE-TRAINING-DATA': '39d16667f8215642b3e1f6b65c5169dc4ca288c5cef87b17f2c16a0be5a74da3'}

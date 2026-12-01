@@ -1,6 +1,6 @@
 {
-  "std": "bb002f3ed4f4cf87f62e50da3391cb224dc1ebc1",
-  "compiler": "3fc86f77795afbbd6fbe483fef76c08e7f13a840",
+  "std": "d58f9e1ce3af39b65a1502db21c7e6656b9f2b64",
+  "compiler": "95e4053fc4cb818e18454057bc5557f75d5571c3",
   "issue": "wolffe-lang/wolf-std#151",
   "policy": "After the std fix is pinned, targets sites/counts/known are empty; never carry these exceptions to a new pin.",
   "targets": {

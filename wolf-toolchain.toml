@@ -1,19 +1,19 @@
 # Exact published archive digests, verified twice through release metadata.
 [wolf]
-version = "0.2.39"
+version = "0.2.42"
 repo = "wolffe-lang/wolf-lang"
-rev = "3fc86f77795afbbd6fbe483fef76c08e7f13a840"
-aarch64-apple-darwin = "63de947671c240fc8be3e3480bb36321b0a6ac0b5e12e16bdae164d9050cfde0"
-x86_64-unknown-linux-gnu = "53f75d2b2dd79c0532b21920bc9f073098154aa0133caa2405209a1ef2af0457"
+rev = "95e4053fc4cb818e18454057bc5557f75d5571c3"
+aarch64-apple-darwin = "0ff7cdd717795bb239622a51078667a46312c2f386656496fc8fb90642c9ef98"
+x86_64-unknown-linux-gnu = "6c4e02cefc1caf58b3fdf53364723ffac6d7be24c57ed6a739f7cf09271d179c"
 
 [lupin]
-version = "0.1.61"
+version = "0.1.63"
 repo = "wolffe-lang/wolf-interp"
-rev = "a10cbe5745d6092752217932851d3b9c12c66b4d"
-aarch64-apple-darwin = "7236424618f5bbf1e5f7693cd6333df90b715e1401b08b795668cbb1425ed5af"
-x86_64-unknown-linux-gnu = "61ce849eac0b531803e5bdf1fe07d91d3d69ecb57f83c5e7eb7c5d553cbef41b"
+rev = "2becebc40bfb897de99c8e38f972566a5ae3059b"
+aarch64-apple-darwin = "8e6a14d7192170275af558f7258f1705c70ea9b7b7721ef87db9949d20d4482a"
+x86_64-unknown-linux-gnu = "45e71c6f8f577f045312d58be28e70abd5f94f2160740043976da041501df554"
 
 [std]
 repo = "wolffe-lang/wolf-std"
-rev = "bb002f3ed4f4cf87f62e50da3391cb224dc1ebc1"
-tree = "76f1553216ca42f1ad5f90c2059a12a5fd008481"
+rev = "d58f9e1ce3af39b65a1502db21c7e6656b9f2b64"
+tree = "547c2e59f78c1687def8c68a40e8f8bcc509637b"
