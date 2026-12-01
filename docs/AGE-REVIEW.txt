@@ -5,8 +5,13 @@ Status
 An independent reading of the initial head required corrections recorded in
 notes/dw04-age-codec.txt. This is an internal, test-only ordinary binary age v1
 X25519 codec, not backup-release authorization. Every command data verb remains
-refused. Real use remains blocked on the std defect fix, requalification and
-controller review; a locally green subset is not a full qualification record.
+refused. The std defect the reading named, division on secret data
+(wolf-std#151), is fixed in the pinned std, and the release division gate now
+admits no exception. Real use remains blocked on requalification at the pins
+below, on controller review, and, for creation on PAX, on std's PAX random
+source, which still refuses entropy_unqualified until it is wired to the
+kernel's strict capability. A locally green subset is not a full
+qualification record.
 
 Required reading, in order
 
@@ -21,15 +26,24 @@ Required reading, in order
    backup success or restore authority.
 3. wolf-toolchain.toml, tools/fetch-toolchain.py and each qualification
    record's PINSET. They form one indivisible review set:
-   - wolf 0.2.39, source identity 3fc86f77795afbbd6fbe483fef76c08e7f13a840;
+   - wolf 0.2.42, source identity 95e4053fc4cb818e18454057bc5557f75d5571c3;
      the paired libwolf_rt.a must come from the same pinned release archive.
-   - lupin 0.1.61, source identity a10cbe5745d6092752217932851d3b9c12c66b4d;
-     the prerequisite audit identifies conformance revision
-     5f1f1c949582f53121e4047bc83c86f23ff72240 separately.
-   - std bb002f3ed4f4cf87f62e50da3391cb224dc1ebc1, tree
-     76f1553216ca42f1ad5f90c2059a12a5fd008481.
+   - lupin 0.1.63, source identity 2becebc40bfb897de99c8e38f972566a5ae3059b;
+     the compiler names conformance revision
+     5f1f1c949582f53121e4047bc83c86f23ff72240 as its pair.
+   - std d58f9e1ce3af39b65a1502db21c7e6656b9f2b64, tree
+     547c2e59f78c1687def8c68a40e8f8bcc509637b.
    Exact archive digests for both targets are in wolf-toolchain.toml; records
    additionally bind executable/runtime digests and actual version strings.
+   The independent reading was made at the earlier set: wolf 0.2.39
+   (3fc86f77795afbbd6fbe483fef76c08e7f13a840), lupin 0.1.61
+   (a10cbe5745d6092752217932851d3b9c12c66b4d) and std
+   bb002f3ed4f4cf87f62e50da3391cb224dc1ebc1. Between the two std revisions,
+   of the files item 4 names, curve25519, chacha20, sha2 and bech32 changed
+   only up to c339a4716ab30cafa9f05bbb5a39c10f578e4b9e, the commit that closed
+   wolf-std#151; fs.lu changed after it (730 lines added, 10 removed); base64,
+   bytes and os/random are byte-identical. A reader requalifying this set
+   reads those differences.
 4. At that std revision: docs/dw03-std-for-age.txt,
    docs/dw03-draft-dw04-age.txt, std/bech32/bech32.lu,
    std/base64/base64.lu, std/bytes/bytes.lu, std/os/random/random.lu,
@@ -69,8 +83,8 @@ Required reading, in order
 7. tools/age-gate.py, tools/capture-age-code.py, tools/mac-resource.py,
    tools/run-private-crypto.py (hashed concatenated private-helper test copy),
    tools/division-gate.py, tests/age/division-gate-test.py and
-   tests/age/division-known-sites.json (exact target/function/count/offset/opcode
-   exceptions, pinned compiler/std, all tied to wolf-std#151), tools/gate.py,
+   tests/age/division-known-sites.json (bound to the pinned compiler/std; its
+   exception lists are empty since the std fix, so any site fails), tools/gate.py,
    tools/age-witness/linux.manifest, tools/age-witness/admission.manifest,
    tools/age-witness/engine.sh, tools/age-witness/step.sh,
    tools/age-witness/inner.sh, tools/age-witness/preflight.py,
@@ -147,17 +161,20 @@ not a guaranteed lower bound on the child: the development record's measured
 child peaks were lower. Cumulative child rusage is an upper-bound observation,
 not an intrinsic exact peak; do not subtract the parent reference from it.
 
-Both builds divide on secret-derived operands. Default builds on both targets
-include X25519 fe_carry 40, fe_freeze 38, fe_tobytes 62, clamp 2 and ladder 4,
-and Poly1305 absorb 19, poly1305 50 and push_tag_word 7. Release x86-64
-extracts scalar bits with an 8-bit DIV in the X25519 ladder (none on arm64).
-Bech32 identity decoding divides identity-derived values on both targets;
-its alphabet lookup also exits early on secret characters in both builds.
-See wolf-std#151. The prior release-division-free statement missed unsigned
-DIV and was false. Instruction latency on the intended CPUs is unqualified;
-no timing claim is made. The capture gate permits only exact pinned known
-sites tied to that issue; its exception list becomes empty when the std fix
-is pinned. Real-backup use remains blocked on that fix and review.
+At the earlier pins both builds divided on secret-derived operands. Default
+builds on both targets included X25519 fe_carry 40, fe_freeze 38, fe_tobytes
+62, clamp 2 and ladder 4, and Poly1305 absorb 19, poly1305 50 and
+push_tag_word 7. Release x86-64 extracted scalar bits with an 8-bit DIV in
+the X25519 ladder (none on arm64). Bech32 identity decoding divided
+identity-derived values on both targets, and its alphabet lookup exited early
+on secret characters. That was wolf-std#151; an earlier release-division-free
+statement had missed unsigned DIV and was false. wolf-std#159 rewrote those
+paths by shift and mask, and Bech32 without division, early exit or secret
+indexing. At the current pins the capture gate's exception lists are empty
+on both targets, so any integer division in the selected functions of a
+release build fails it; the native suite runs it on each hosted target.
+Default builds are observed, not gated. Instruction latency on the intended
+CPUs is unqualified; no timing claim is made.
 Shipped binaries are release builds. Neither source fixed work, generated
 instruction counts nor vector agreement certifies constant time. Checked and
 lupin budget refusals are unsupported, never measured primitive passes.
