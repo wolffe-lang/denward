@@ -1,0 +1,13 @@
+engine ./engine.sh --env=PATH=/opt/s263-rust/bin:/usr/local/bin:/usr/bin:/bin
+floor 35 ../../..
+rig division.manifest committed=../..:HEAD:tools/age-witness/division.manifest
+rig engine.sh committed=../..:HEAD:tools/age-witness/engine.sh
+rig step.sh committed=../..:HEAD:tools/age-witness/step.sh
+rig inner.sh committed=../..:HEAD:tools/age-witness/inner.sh
+rig preflight.py committed=../..:HEAD:tools/age-witness/preflight.py
+rig affinity.py committed=../..:HEAD:tools/age-witness/affinity.py
+rig ../mac-resource.py committed=../..:HEAD:tools/mac-resource.py
+rig ../capture-age-code.py committed=../..:HEAD:tools/capture-age-code.py
+rig ../division-gate.py committed=../..:HEAD:tools/division-gate.py
+rig ../../tests/age/division-known-sites.json committed=../..:HEAD:tests/age/division-known-sites.json
+step generated-code image=localhost/r41-toolchain:1 tools=bash,python3,clang,nm,objdump script=step.sh -- code
