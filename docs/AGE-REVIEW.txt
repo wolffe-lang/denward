@@ -88,7 +88,10 @@ Required reading, in order
    tools/age-witness/linux.manifest, tools/age-witness/admission.manifest,
    tools/age-witness/engine.sh, tools/age-witness/step.sh,
    tools/age-witness/inner.sh, tools/age-witness/preflight.py,
-   tools/age-witness/affinity.py,
+   tools/age-witness/affinity.py, tools/age-witness/postures.py (std's
+   selected primitive cells by std's ledger: a lupin cell the ledger calls
+   slow, answered by the interpreter's step-budget refusal, is not measured,
+   never a pass), tools/age-witness/division.manifest,
    tools/age-witness/mac.manifest, tools/age-witness/mac-step.sh,
    tools/age-witness/mac-step.py and tools/age-witness/oracle.sh.
    Match rig hashes, image identities, limits, every END and
