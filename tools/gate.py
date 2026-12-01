@@ -105,6 +105,8 @@ def main():
     step('manifest-default-and-release', [sys.executable, '-I', str(ROOT / 'tools/manifest-gate.py'), '--workspace', str(work / 'manifest')], env)
     step('age-vector-data', [sys.executable, '-I', str(ROOT / 'tools/fetch-age-vectors.py')], env)
     step('age-default-and-release', [sys.executable, '-I', str(ROOT / 'tools/age-gate.py'), '--workspace', str(work / 'age'), '--data', str(ROOT / '.work/age-vectors')], env)
+    # The release division gate on the codec's generated code, on each hosted target.
+    step('age-generated-code', [sys.executable, '-I', str(ROOT / 'tools/capture-age-code.py'), '--workspace', str(work / 'generated-code')], env)
     if actual == 'linux-x86_64':
         for mode in ['default', 'release']:
             stage = work / 'age' / mode
