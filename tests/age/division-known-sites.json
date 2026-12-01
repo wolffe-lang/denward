@@ -5,58 +5,14 @@
   "policy": "After the std fix is pinned, targets sites/counts/known are empty; never carry these exceptions to a new pin.",
   "targets": {
     "x86_64-unknown-linux-gnu": {
-      "sites": [
-        {
-          "function": "std.bech32.decode_bytes",
-          "offset": "0x143",
-          "opcode": "idiv"
-        },
-        {
-          "function": "std.bech32.decode_bytes",
-          "offset": "0x150",
-          "opcode": "div"
-        },
-        {
-          "function": "std.x.crypto.curve25519.ladder",
-          "offset": "0x23d",
-          "opcode": "div"
-        }
-      ],
-      "counts": {
-        "std.bech32.decode_bytes": 2,
-        "std.x.crypto.curve25519.ladder": 1
-      },
-      "known": [
-        {
-          "function": "std.bech32.decode_bytes",
-          "count": 2,
-          "issue": "wolffe-lang/wolf-std#151"
-        },
-        {
-          "function": "std.x.crypto.curve25519.ladder",
-          "count": 1,
-          "issue": "wolffe-lang/wolf-std#151"
-        }
-      ]
+      "sites": [],
+      "counts": {},
+      "known": []
     },
     "aarch64-apple-darwin": {
-      "sites": [
-        {
-          "function": "std.bech32.decode_bytes",
-          "offset": "0x138",
-          "opcode": "sdiv"
-        }
-      ],
-      "counts": {
-        "std.bech32.decode_bytes": 1
-      },
-      "known": [
-        {
-          "function": "std.bech32.decode_bytes",
-          "count": 1,
-          "issue": "wolffe-lang/wolf-std#151"
-        }
-      ]
+      "sites": [],
+      "counts": {},
+      "known": []
     }
   }
 }
