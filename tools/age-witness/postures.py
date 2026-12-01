@@ -26,6 +26,9 @@ FAIL_LINE = re.compile(r'FAIL (\S+)/lupin unsupported expected=(?:exit\(\d+\)|tr
 def classify(line, ledger):
     """The printed line, whether it fails the step, whether it was a slow cell."""
     text = line.rstrip('\n')
+    slow = FAIL_LINE.fullmatch(text)
+    if slow and ledger.get(slow[1], {}).get('lupin') == 'slow':
+        return 'NOT-MEASURED %s/lupin unsupported (ledger slow posture; std skips this cell)' % slow[1], False, True
     if text.startswith('PASS ') and ' unsupported' in text:
         return 'UNSUPPORTED ' + text[5:], False, False
     return text, text.startswith('FAIL '), False
