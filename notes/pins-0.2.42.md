@@ -64,7 +64,10 @@ Commits, in order:
 - the witness rigs' std identity;
 - a wiring row, red first: the native suite must run the release division gate;
 - the gate step in the native suite;
-- the README and the review packet.
+- the README and the review packet;
+- the note's commit list;
+- a ledger-aware reporter for std's selected primitive rows, red first (`FAIL postures-self-test FAIL a/slow.lu/lupin unsupported …` before the next commit): std's ledger at the new pin calls `x/crypto/chacha20/chunk_lifetimes.lu`'s lupin cell `slow`, which std's own runner skips, while its selected-row helper knows only `unsupported` and so expected the cell to run;
+- the reporter's slow rule, the rig's primitives step moved onto it, and the packet's rig list.
 
 The records (the emptied list red at the old pins on macOS arm64 and Linux x86-64; green at the head on both; the plant), and the hosted run at the head, are listed in the pull request.
 
