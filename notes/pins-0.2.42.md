@@ -2,7 +2,14 @@
 
 Footprint: cross-cutting
 
-This change moves the review set from wolf 0.2.39, lupin 0.1.61 and std `bb002f3e` to wolf 0.2.42, lupin 0.1.63 and std `d58f9e1c`. The new standard library carries the fix for wolf-std#151, so the codec's release division exceptions are retired. The witness rigs give each container `--memory-swap` equal to `--memory`. The README and the review packet now name what still blocks real use. The codec, the archive framing, the manifest reader and the command are not changed by this note's prediction.
+This change moves the review set from wolf 0.2.39, lupin 0.1.61 and std `bb002f3e` to wolf 0.2.42, lupin 0.1.63 and std `d58f9e1c`. Along with the pins:
+
+- The new standard library carries the fix for wolf-std#151, so the codec's release division exceptions are retired.
+- The release division gate, which ran only in the witness rigs, now runs in the native suite on each hosted target.
+- The witness rigs give each container `--memory-swap` equal to `--memory`, held by a new contract row.
+- The README and the review packet now name what still blocks real use.
+
+The codec, the archive framing, the manifest reader and the command are not changed.
 
 ## Forbidden
 
@@ -46,7 +53,20 @@ Written before the first change.
 
 ## Evidence index
 
-To be filled from the records.
+Commits, in order:
+
+- the prediction (this note);
+- contract row K20, red first: every container a rig starts passes `--memory-swap` equal to `--memory`;
+- the codec and manifest witness rigs fixed to it;
+- a one-step rig, `tools/age-witness/division.manifest`, for the release division gate alone;
+- the emptied exception list, the red row, at the old pins;
+- the pins, in `wolf-toolchain.toml`, row K01 and the exception list's pin identity;
+- the witness rigs' std identity;
+- a wiring row, red first: the native suite must run the release division gate;
+- the gate step in the native suite;
+- the README and the review packet.
+
+The records (the emptied list red at the old pins on macOS arm64 and Linux x86-64; green at the head on both; the plant), and the hosted run at the head, are listed in the pull request.
 
 ## Done-when
 
