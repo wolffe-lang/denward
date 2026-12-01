@@ -66,7 +66,7 @@ PY
 taskset -c "$AGE_CPUS" true || exit 75
 taskset -c "$AGE_CPUS" python3 -I "$AGE_ROOT/tools/age-witness/affinity.py" "$AGE_CPUS" || exit 75
 '''
-result = subprocess.run([engine, 'run', '--rm', '--network', 'none', '--memory', '256m', '--volume', str(root)+':'+str(root)+':ro', '--volume', str(logdir)+':/work/notes/s263-evidence', '--env', 'AGE_ROOT', '--env', 'AGE_CPUS', '--env', 'PATH=/opt/s263-rust/bin:/usr/local/bin:/usr/bin:/bin', image, 'bash', '-c', probe])
+result = subprocess.run([engine, 'run', '--rm', '--network', 'none', '--memory', '256m', '--memory-swap', '256m', '--volume', str(root)+':'+str(root)+':ro', '--volume', str(logdir)+':/work/notes/s263-evidence', '--env', 'AGE_ROOT', '--env', 'AGE_CPUS', '--env', 'PATH=/opt/s263-rust/bin:/usr/local/bin:/usr/bin:/bin', image, 'bash', '-c', probe])
 if result.returncode:
     raise SystemExit(75 if result.returncode == 75 else result.returncode)
 print('PASS standalone preflight: clean snapshot, disk/memory floors, binary/image pins and tools; no take run', flush=True)

@@ -2,7 +2,7 @@
 set -eu
 : "${AGE_ROOT:?}" "${AGE_OUT:?}" "${AGE_REF:?}" "${AGE_CPUS:?}" "${AGE_ENGINE:?}" "${AGE_IMAGE:?}"
 mkdir -p "$AGE_OUT/tmp"
-exec "$AGE_ENGINE" run --rm --network none --memory 6g --pids-limit 2048 \
+exec "$AGE_ENGINE" run --rm --network none --memory 6g --memory-swap 6g --pids-limit 2048 \
   --volume "$AGE_ROOT:$AGE_ROOT" --volume "$AGE_OUT:$AGE_OUT" --volume "$AGE_REF:$AGE_REF:ro" \
   --volume "${AGE_TASKSET_LOGDIR:?}:/work/notes/s263-evidence" \
   --workdir "$AGE_ROOT" \

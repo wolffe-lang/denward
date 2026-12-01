@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 : "${AGE_ROOT:?}" "${AGE_OUT:?}" "${AGE_REF:?}" "${AGE_KEYS:?}" "${AGE_INPUT:?}" "${AGE_ENGINE:?}" "${LIGHT_CPUS:?}" "${LIGHT_MEM:?}"
-exec "$AGE_ENGINE" run --rm --network none --memory "$LIGHT_MEM" \
+exec "$AGE_ENGINE" run --rm --network none --memory "$LIGHT_MEM" --memory-swap "$LIGHT_MEM" \
  --volume "$AGE_ROOT:$AGE_ROOT:ro" --volume "$AGE_REF:$AGE_REF:ro" \
  --volume "$AGE_KEYS:$AGE_KEYS:ro" --volume "$AGE_INPUT:$AGE_INPUT:ro" --volume "$AGE_OUT:$AGE_OUT" \
  --volume "${AGE_TASKSET_LOGDIR:?}:/work/notes/s263-evidence" \
