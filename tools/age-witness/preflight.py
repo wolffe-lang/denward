@@ -36,8 +36,8 @@ assert mem['MemAvailable'] >= 8 * 1024**2, 'memory floor'
 assert not subprocess.check_output(['git', '-C', str(root), 'status', '--porcelain']), 'dirty snapshot'
 state = json.loads((root / '.wolf-bin/toolchain.json').read_text())
 std = Path(state['std']).parent
-assert subprocess.check_output(['git', '-C', str(std), 'rev-parse', 'HEAD'], text=True).strip() == 'bb002f3ed4f4cf87f62e50da3391cb224dc1ebc1', 'std head drift'
-assert subprocess.check_output(['git', '-C', str(std), 'rev-parse', 'HEAD^{tree}'], text=True).strip() == '76f1553216ca42f1ad5f90c2059a12a5fd008481', 'std tree drift'
+assert subprocess.check_output(['git', '-C', str(std), 'rev-parse', 'HEAD'], text=True).strip() == 'd58f9e1ce3af39b65a1502db21c7e6656b9f2b64', 'std head drift'
+assert subprocess.check_output(['git', '-C', str(std), 'rev-parse', 'HEAD^{tree}'], text=True).strip() == '547c2e59f78c1687def8c68a40e8f8bcc509637b', 'std tree drift'
 assert not subprocess.check_output(['git', '-C', str(std), 'status', '--porcelain']), 'dirty std'
 assert hashlib.sha256((root / 'wolf-toolchain.toml').read_bytes()).hexdigest() == state['pins_sha256'], 'pin metadata drift'
 for name, path in [('wolf', Path(state['wolf'])), ('lupin', Path(state['lupin'])), ('runtime', Path(state['wolf']).parent / 'libwolf_rt.a')]:
