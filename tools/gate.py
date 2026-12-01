@@ -46,6 +46,7 @@ def main():
     step('storage-judge-replay', [sys.executable, '-I', str(ROOT / 'tests/qemu/assertions.py'), str(ROOT / 'tests/qemu/observed-v1.json'), '--mode', 'judge-replay'], env)
     step('public-text-self-test', [sys.executable, '-I', str(ROOT / 'tools/check-public-text'), '--self-test'], env)
     step('public-text', [sys.executable, '-I', str(ROOT / 'tools/check-public-text')], env)
+    step('postures-self-test', [sys.executable, '-I', str(ROOT / 'tools/age-witness/postures.py'), '--self-test'], env)
     if a.suite == 'core':
         return
     machine = platform.machine().lower()
