@@ -1,6 +1,6 @@
 # CLI v1
 
-The current build is refusal-only: only help/version succeed. Data operations return a named unsupported outcome before opening any source, destination, identity or network connection. No successful verification is implemented.
+The current build reads only. Its two data verbs are `census` and `compare`, specified in census-v1; neither writes to any file. Every other data operation returns a named unsupported outcome before opening any source, destination, identity or network connection. No backup, restore or archive verification is implemented.
 
 ```text
 denward version | --version
@@ -20,6 +20,8 @@ denward send --directory DIR --id ID [--receipt]
 denward restore STORE --target ROOT --expect-sha256 HEX [--preview] [--decisions FILE] [--resume ID] [--identity-fd FD]
 denward status [--target ROOT] [--json]
 denward compare STORE --target ROOT --expect-sha256 HEX [--identity-fd FD]
+denward census --source ROOT [--exclude PATH]...
+denward compare --census FILE --expect-sha256 HEX --target ROOT [--map-owner OLD:NEW]... [--map-group OLD:NEW]...
 ```
 
 STORE is a local file or `ssh:ALIAS/ID`. A trusted alias binds destination/user/port, strict host-key pin, identity reference and fixed endpoint/directory, never arbitrary shell. Backup recipients are public X25519 recipients, provisioned independently; private recovery identities stay off the source machine. Identity paths/descriptors may be arguments; their contents, passwords and phrases may not. The scaffold reads none of them. Passphrase mode is not part of the first release.
@@ -30,8 +32,8 @@ Without `--decrypt`, verify checks only complete ciphertext identity and bounded
 
 The receive endpoint's first phase creates uncommitted received state; commit binds stored ciphertext digest/length before publishing. `send --receipt` returns its bounded receipt; ordinary send returns raw complete ciphertext. No receiver holds a recovery identity. See stores-v1 and encryption-v1.
 
-Options are command-specific and unique. Unknown/duplicate options, missing or empty values, unexpected operands and missing required options are usage errors; no argument values are echoed. `--` ends option parsing. There are at most 256 arguments and 4096 UTF-8 bytes per argument. HEX is exactly 64 lowercase hexadecimal characters. N/FD are canonical nonnegative decimal integers within signed 64-bit range; no overflowing arithmetic is evaluated. ID is 1–128 ASCII letters/digits/underscore/hyphen, starting with a letter/digit. A value beginning `--` is not consumed as an option value.
+Options are command-specific and unique, except `--exclude`, `--map-owner` and `--map-group`, which may repeat with distinct values. Unknown/duplicate options, missing or empty values, unexpected operands and missing required options are usage errors; no argument values are echoed. `--` ends option parsing. There are at most 256 arguments and 4096 UTF-8 bytes per argument. HEX is exactly 64 lowercase hexadecimal characters. N/FD are canonical nonnegative decimal integers within signed 64-bit range; no overflowing arithmetic is evaluated. ID is 1–128 ASCII letters/digits/underscore/hyphen, starting with a letter/digit. A value beginning `--` is not consumed as an option value.
 
-Exit codes: 0 complete; 1 I/O/integrity/validation failure; 2 usage/unsupported; 3 unresolved decisions; 4 interrupted/recovery required; 5 cancelled. No partial success is 0. Version is `denward 0.0.0-dev (refusal-only)` at this milestone.
+Exit codes: 0 complete; 1 I/O/integrity/validation failure, a named refusal or a compare that found a mismatch; 2 usage/unsupported; 3 unresolved decisions; 4 interrupted/recovery required; 5 cancelled. No partial success is 0. Version is `denward 0.0.0-dev (census-only)` at this milestone. `compare` with `--census` is the census comparison; `compare` with a STORE operand is the archive comparison, which still refuses.
 
 A future restore first verifies the entire backup without target writes, previews and resolves choices, and confirms `RESTORE <backup-id> <target-identity> <plan-digest>`. The apply pass authenticates the stream again. Decisions are versioned data, not scripts. No force option bypasses integrity, confinement, identity or journal qualification.
