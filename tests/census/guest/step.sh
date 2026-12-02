@@ -238,7 +238,10 @@ case "$M" in
     : > "$F/Documents/empty" || fail 'revert missing'
     own "$F/Documents/empty" 1000:1000; "$H" chmod 0644 "$F/Documents/empty" || fail 'revert missing mode'
     t Documents/empty 19; t Documents 51
+    # A link made by root is root's: give the new link the old one's owner, so the plant moves
+    # only the text (and its directory's time), as a user re-pointing their own link would.
     "$H" rm "$F/src/current" && "$H" ln -s proj-old "$F/src/current" || fail 'plant link_text'
+    own "$F/src/current" 1000:1000
     held 'plant link_text' "$C" 1 'MISMATCH mtime "src"' 'MISMATCH link_text "src/current"' 'COMPARE failed mismatches=2'
     "$H" rm "$F/src/current" && "$H" ln -s proj "$F/src/current" || fail 'revert link_text'
     own "$F/src/current" 1000:1000; t src/current 17; t src 44
