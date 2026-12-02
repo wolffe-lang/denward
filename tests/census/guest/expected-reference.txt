@@ -1,0 +1,14 @@
+GUEST-CHECK touch-t ok
+GUEST-CHECK touch-h ok
+GUEST-CHECK chown-h ok
+GUEST-CHECK chmod-after-chown ok
+GUEST-CHECK hardlink ok
+GUEST-CHECK head-c ok
+GUEST-CHECK sha256sum ok
+denward 0.0.0-dev (census-only)
+GUEST-REFERENCE fixture made
+GUEST-REFERENCE census ok
+GUEST-REFERENCE self
+COMPARE ok entries=61 precision=ns
+GUEST-REFERENCE self ok
+GUEST-REFERENCE PASS

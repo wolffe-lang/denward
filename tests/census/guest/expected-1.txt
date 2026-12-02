@@ -1,0 +1,17 @@
+GUEST-CHECK touch-t ok
+GUEST-CHECK touch-h ok
+GUEST-CHECK chown-h ok
+GUEST-CHECK chmod-after-chown ok
+GUEST-CHECK hardlink ok
+GUEST-CHECK head-c ok
+GUEST-CHECK sha256sum ok
+denward 0.0.0-dev (census-only)
+GUEST-1 fixture made
+GUEST-1 against-reference
+COMPARE ok entries=61 precision=ns
+GUEST-1 against-reference ok
+GUEST-1 census ok
+GUEST-1 self
+COMPARE ok entries=61 precision=ns
+GUEST-1 self ok
+GUEST-1 PASS

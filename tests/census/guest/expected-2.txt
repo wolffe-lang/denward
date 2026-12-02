@@ -1,0 +1,42 @@
+GUEST-CHECK touch-t ok
+GUEST-CHECK touch-h ok
+GUEST-CHECK chown-h ok
+GUEST-CHECK chmod-after-chown ok
+GUEST-CHECK hardlink ok
+GUEST-CHECK head-c ok
+GUEST-CHECK sha256sum ok
+denward 0.0.0-dev (census-only)
+GUEST-2 restored
+COMPARE ok entries=61 precision=ns
+GUEST-2 restored ok
+GUEST-2 census ok
+GUEST-2 plant mode
+MISMATCH mode ".bashrc"
+COMPARE failed mismatches=1
+GUEST-2 plant mode ok
+GUEST-2 plant owner
+MISMATCH owner ".profile"
+COMPARE failed mismatches=1
+GUEST-2 plant owner ok
+GUEST-2 plant mtime
+MISMATCH mtime "bin/tool"
+COMPARE failed mismatches=1
+GUEST-2 plant mtime ok
+GUEST-2 plant content
+MISMATCH content "a0"
+COMPARE failed mismatches=1
+GUEST-2 plant content ok
+GUEST-2 plant missing
+MISMATCH mtime "Documents"
+MISMATCH missing "Documents/empty"
+COMPARE failed mismatches=2
+GUEST-2 plant missing ok
+GUEST-2 plant link_text
+MISMATCH mtime "src"
+MISMATCH link_text "src/current"
+COMPARE failed mismatches=2
+GUEST-2 plant link_text ok
+GUEST-2 reverted
+COMPARE ok entries=61 precision=ns
+GUEST-2 reverted ok
+GUEST-2 PASS
