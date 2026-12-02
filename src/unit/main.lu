@@ -46,7 +46,20 @@ fn main() -> int {
     for s in ["a", "a/b", ".profile", "a b/cé", "x".repeat(255), "..a", "a.."] {
         if !expect(cli.valid_census_path(s), "census-path-valid") { good = false }
     }
-    for s in ["", "/a", "a/", "a//b", ".", "..", "a/./b", "a/../b", "x".repeat(256), "a\\b", "a\tb", "a\nb"] {
+    for s in [
+        "",
+        "/a",
+        "a/",
+        "a//b",
+        ".",
+        "..",
+        "a/./b",
+        "a/../b",
+        "x".repeat(256),
+        "a\\b",
+        "a\tb",
+        "a\nb",
+    ] {
         if !expect(!cli.valid_census_path(s), "census-path-invalid") { good = false }
     }
     for s in ["0:0", "1000:1001", "4294967295:0"] {
