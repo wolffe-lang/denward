@@ -43,6 +43,18 @@ fn main() -> int {
     for s in ["", ".", "..", "-a", "_a", "a/b", "a b", "a;exit", "é"] {
         if !expect(!cli.valid_id(s), "id-invalid") { good = false }
     }
+    for s in ["a", "a/b", ".profile", "a b/cé", "x".repeat(255), "..a", "a.."] {
+        if !expect(cli.valid_census_path(s), "census-path-valid") { good = false }
+    }
+    for s in ["", "/a", "a/", "a//b", ".", "..", "a/./b", "a/../b", "x".repeat(256), "a\\b", "a\tb", "a\nb"] {
+        if !expect(!cli.valid_census_path(s), "census-path-invalid") { good = false }
+    }
+    for s in ["0:0", "1000:1001", "4294967295:0"] {
+        if !expect(cli.valid_map(s), "map-valid") { good = false }
+    }
+    for s in ["", "1", "1:", ":1", "1:2:3", "01:2", "-1:2", "4294967296:0", "1:4294967296", "a:b"] {
+        if !expect(!cli.valid_map(s), "map-invalid") { good = false }
+    }
     if !good { return 1 }
     print("PASS cli-unit")
     0
