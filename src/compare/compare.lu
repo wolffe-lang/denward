@@ -231,7 +231,7 @@ fn extra(mut st: State, mut w: tree.Walker) -> () ! Refused {
     for k in 0..manifest.census_exclusions(st.reader) {
         if equal_or_under(p, manifest.census_exclusion(st.reader, k)) { return }
     }
-    mismatch(mut st, "extra", tree.entry_path(w))?
+    if st.mismatches < 0 { mismatch(mut st, "extra", tree.entry_path(w))? }
 }
 
 fn keep_leader(mut st: State, k: int, info: fs.Info) {
