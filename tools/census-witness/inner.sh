@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Inside the image: the native gate as root (owner rows run); the boundary, CLI or census rows
-# alone; or the census memory row on the memory-backed mount.
+# alone; the census memory row on the memory-backed mount, or a dry's smoke check of that path.
 set -eu
 cd "$CENSUS_ROOT"
 python3 -I tools/age-witness/affinity.py "$CENSUS_CPUS"
@@ -10,7 +10,7 @@ std=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["std"])' "$
 export WOLF_STD="$std" LUPIN_STD="$std" SHELL=/bin/sh HOME="$CENSUS_OUT/home"
 mkdir -p "$HOME"
 build() { # mode output: a static release or default command, linked as the gate links it
-  mkdir -p "$CENSUS_OUT/linker"
+  mkdir -p "$CENSUS_OUT/linker" "$(dirname "$2")"
   cp tools/link-static "$CENSUS_OUT/linker/cc"
   chmod 700 "$CENSUS_OUT/linker/cc"
   local extra=()
@@ -41,6 +41,16 @@ case "$1" in
     done
     python3 -I tests/census/seam.py --wolf "$wolf" --workspace "$CENSUS_OUT/seam" || bad=1
     exit $bad
+    ;;
+  smoke)
+    # A dry's check of the memory take's path: the same build, then one census under the same cap
+    # on the same memory-backed mount.
+    build release "$CENSUS_OUT/bin/denward-smoke"
+    "$CENSUS_OUT/bin/denward-smoke" version
+    mkdir -p /census-memory/smoke/d
+    echo smoke > /census-memory/smoke/d/f
+    prlimit --as=268435456 "$CENSUS_OUT/bin/denward-smoke" census --source /census-memory/smoke > /dev/null
+    echo "PASS census-smoke"
     ;;
   memory)
     build release "$CENSUS_OUT/bin/denward-release"

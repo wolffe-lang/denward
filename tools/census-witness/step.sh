@@ -6,7 +6,7 @@ set -eu
 : "${CENSUS_ROOT:?}" "${CENSUS_OUT:?}" "${CENSUS_CPUS:?}" "${CENSUS_ENGINE:?}" "${CENSUS_IMAGE:?}"
 mkdir -p "$CENSUS_OUT/tmp" "${CENSUS_TASKSET_LOGDIR:?}"
 scratch=()
-if [ "$1" = memory ]; then scratch=(--mount "type=tmpfs,destination=/census-memory,tmpfs-size=3g"); fi
+case "$1" in memory|smoke) scratch=(--mount "type=tmpfs,destination=/census-memory,tmpfs-size=3g") ;; esac
 exec "$CENSUS_ENGINE" run --rm --network none --memory 6g --memory-swap 6g --pids-limit 2048 \
   --volume "$CENSUS_ROOT:$CENSUS_ROOT" --volume "$CENSUS_OUT:$CENSUS_OUT" \
   --volume "$CENSUS_TASKSET_LOGDIR:/work/notes/s263-evidence" ${scratch[@]+"${scratch[@]}"} \
