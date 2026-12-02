@@ -65,9 +65,13 @@ case "$1" in
     python3 -I tests/census/memory.py --program "$CENSUS_OUT/bin/denward-release" --workspace /census-memory/work
     ;;
   static)
-    # Two static release builds of one commit must be one file, with no program interpreter.
-    build release "$CENSUS_OUT/bin/static-a/denward"
-    build release "$CENSUS_OUT/bin/static-b/denward"
+    # Two static release builds of one commit, each with no compiler cache and its own home,
+    # must be one file, with no program interpreter.
+    for x in a b; do
+      find src -name .lu-cache -type d -prune -exec rm -rf {} +
+      rm -rf "$CENSUS_OUT/home-$x"; mkdir -p "$CENSUS_OUT/home-$x"
+      HOME="$CENSUS_OUT/home-$x" build release "$CENSUS_OUT/bin/static-$x/denward"
+    done
     a=$(sha256sum < "$CENSUS_OUT/bin/static-a/denward" | cut -c1-64)
     b=$(sha256sum < "$CENSUS_OUT/bin/static-b/denward" | cut -c1-64)
     echo "STATIC sha256 a=$a b=$b size=$(stat -c %s "$CENSUS_OUT/bin/static-a/denward")"
