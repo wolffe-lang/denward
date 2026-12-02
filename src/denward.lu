@@ -1,5 +1,13 @@
-//! Refusal-only executable. The command module has no data I/O capabilities.
+//! The executable. It reads only: `census` and `compare` walk trees through their modules, and the
+//! command grammar answers every other verb before any data is opened.
 
+use census
 use cli
+use compare
 
-fn main() -> int { cli.run(env_args()) }
+fn main() -> int {
+    let r = cli.route(env_args())
+    if r.verb == "census" { return census.run(r.source, r.excludes) }
+    if r.verb == "compare" { return compare.run(r.census, r.digest, r.target, r.owners, r.groups) }
+    r.code
+}
