@@ -1,0 +1,21 @@
+engine ./engine.sh --env=PATH=/opt/s263-rust/bin:/usr/local/bin:/usr/bin:/bin
+floor 35 ../../..
+rig guest.manifest committed=../..:HEAD:tools/census-witness/guest.manifest
+rig step.sh committed=../..:HEAD:tools/census-witness/step.sh
+rig inner.sh committed=../..:HEAD:tools/census-witness/inner.sh
+rig preflight.py committed=../..:HEAD:tools/census-witness/preflight.py
+rig engine.sh committed=../..:HEAD:tools/census-witness/engine.sh
+rig ../age-witness/affinity.py committed=../..:HEAD:tools/age-witness/affinity.py
+rig ../link-static committed=../..:HEAD:tools/link-static
+rig ../../tests/census/check.py committed=../..:HEAD:tests/census/check.py
+rig ../../tests/census/model.py committed=../..:HEAD:tests/census/model.py
+rig ../../tests/census/equal.py committed=../..:HEAD:tests/census/equal.py
+rig ../../tests/census/rehearsal.py committed=../..:HEAD:tests/census/rehearsal.py
+rig ../../tests/census/guest.py committed=../..:HEAD:tests/census/guest.py
+rig ../../tests/census/guest/step.sh committed=../..:HEAD:tests/census/guest/step.sh
+rig ../../tests/census/guest/expected-reference.txt committed=../..:HEAD:tests/census/guest/expected-reference.txt
+rig ../../tests/census/guest/expected-1.txt committed=../..:HEAD:tests/census/guest/expected-1.txt
+rig ../../tests/census/guest/expected-2.txt committed=../..:HEAD:tests/census/guest/expected-2.txt
+step static-command image=localhost/r41-toolchain:1 tools=bash,python3,git,clang,gcc,readelf script=step.sh -- static
+step guest-step needs=static-command image=localhost/r41-toolchain:1 tools=bash,python3,sh,tar,strace script=step.sh -- guest
+step host-rehearsal needs=static-command image=localhost/r41-toolchain:1 tools=bash,python3,tar script=step.sh -- rehearsal
