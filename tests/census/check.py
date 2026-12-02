@@ -111,11 +111,16 @@ def touch(path, atime, mtime):
 
 
 def seal(top):
-    """Give every entry distinct times with nonzero nanoseconds, deepest first; atime before mtime."""
+    """Give every entry distinct times with nonzero nanoseconds, deepest first; atime before mtime.
+    Each time is set relative to a held parent, so paths longer than the host's path limit work."""
     paths = sorted(MODEL['lstat_paths'](str(top)), key=lambda p: (-p.count(b'/'), p))
     for i, rel in enumerate(paths):
-        p = top / os.fsdecode(rel)
-        touch(p, ns(T0 - 86400 * 30 + i, 100 + i), ns(T0 + i, 123456789 - i))
+        fd, name = MODEL['_parent_fd'](str(top), rel)
+        try:
+            os.utime(name, ns=(ns(T0 - 86400 * 30 + i, 100 + i), ns(T0 + i, 123456789 - i)), dir_fd=fd,
+                     follow_symlinks=False)
+        finally:
+            os.close(fd)
     touch(top, ns(T0 - 86400 * 30, 7), ns(T0 - 1, 999999999))
 
 
