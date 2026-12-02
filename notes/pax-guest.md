@@ -52,3 +52,35 @@ Written before the first change.
    - then each plant above, red with exactly the predicted set.
 
    On macOS the owner plant is NOT-RUN, because it needs root. Against the command before census and compare (trunk `f8551cd`), every row is red with `unknown command`.
+
+## Amended before any guest run
+
+How the guests work became known after the prediction above, and one host measurement came in. The guest-related items now read as follows.
+
+- **The guests.** Each case installs the old system fresh onto a new raw disk, with an ext2 root. Later it installs the new system, with an ordered ext3 root, and restores the home there. Nothing is kept between cases, and there are no overlays. Every plant acts on that case's own disk.
+- **How the step runs.** The step is `tests/census/guest/step.sh`. It runs as root through a staged static helper that supplies every tool, and it checks each tool flag it depends on before using it (`GUEST-CHECK` lines).
+- **Item 2, the fixture.** The fixture is not seeded by tar. The step builds it itself from a fixed recipe, under `census-fixture` in the account's home:
+  - 61 entries;
+  - whole-second times;
+  - owner 1000:1000, except one file at 4242:4343;
+  - set-user-ID, set-group-ID and sticky modes;
+  - hard links and symbolic links;
+  - a 255-byte name and a path over 256 bytes.
+
+  The same recipe run on Linux as root gives the reference census. In the old system, compare against that reference prints `COMPARE ok entries=61 precision=ns`. `equal.py` then finds the two censuses equal.
+- **Item 3.** Compare in the new system, against the census the old system returned, prints `COMPARE ok entries=61 precision=ns`. Named falsifiers:
+  - a restore that sets owners after modes loses the set-user-ID bit of `bin/suid`, which shows as `mode`;
+  - a restore that sets a directory's or a link's time before its contents are written shows as `mtime`.
+- **Item 4, the plants.** They act one at a time on the restored fixture. Each is reverted before the next, and a last compare must pass:
+  - `mode` on `.bashrc`;
+  - `owner` on `.profile`;
+  - `mtime` on `bin/tool`;
+  - `content` on `a0`, with its length kept;
+  - `missing` for `Documents/empty`, with `mtime` for `Documents`;
+  - `link_text` for `src/current`, with `mtime` for `src`.
+
+  `tests/census/guest/expected-2.txt` holds every line.
+- **The one-byte-short transfer, measured on the host.** The prediction was that it is red. That is false when the lost byte is the archive's last:
+  - That byte is end-of-archive padding. GNU tar exits 0 and compare passes. Only the archive's own digest can see the loss, and the guest route checks that digest before the restore.
+  - One byte short inside the last member's content is red: tar exits 2, and compare names the member (`length`).
+  - Both are host rows (`rehearsal_short_padding`, `rehearsal_short_content`). In the guests the short transfer is the route's own digest check, not a step of this change.
