@@ -273,7 +273,8 @@ fn add_group(mut st: State, info: fs.Info) -> int ! Refused {
     g
 }
 
-fn make_leader(mut st: State, g: int, p: str, m: Meta, digest: str) {
+fn make_leader(mut st: State, g: int, p: str, m: Meta, digest: str) -> () ! Refused {
+    if p.len > manifest.census_group_bytes() - st.g_path.len { return census_budget }
     st.g_leader[g] = true
     st.g_path_at[g] = st.g_path.len
     st.g_path_len[g] = p.len
@@ -409,7 +410,7 @@ fn regular(mut st: State, mut w: tree.Walker, p: str, info: fs.Info) -> () ! Ref
     var group = ""
     if info.nlink > 1 {
         if g < 0 { g = add_group(mut st, info)? }
-        make_leader(mut st, g, p, m, digest)
+        make_leader(mut st, g, p, m, digest)?
         st.g_count[g] = st.g_count[g] + 1
         group = p
     }
