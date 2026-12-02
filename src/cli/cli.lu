@@ -1,4 +1,5 @@
-//! Refusal-only command grammar. No filesystem, process or network operations.
+//! Command grammar. No filesystem, process or network operations: the two reading verbs are routed
+//! to their modules with checked arguments, and every other data verb refuses here.
 
 use std.str as text
 
@@ -21,7 +22,24 @@ fn value(p: Parsed, key: str) -> str {
 
 fn has(p: Parsed, key: str) -> bool { contains(p.keys, key) }
 
+fn all_values(p: Parsed, key: str) -> List[str] {
+    var out = List[str]()
+    for i in 0..p.keys.len { if p.keys[i] == key { (mut out).push(p.values[i]) } }
+    out
+}
+
 fn parse(args: List[str], start: int, values: List[str], flags: List[str]) -> Parsed {
+    parse_repeating(args, start, values, flags, List[str]())
+}
+
+// As `parse`, but an option named in `repeat` may be given more than once with distinct values.
+fn parse_repeating(
+    args: List[str],
+    start: int,
+    values: List[str],
+    flags: List[str],
+    repeat: List[str],
+) -> Parsed {
     var p = Parsed {
         keys: List[str](),
         values: List[str](),
@@ -39,8 +57,10 @@ fn parse(args: List[str], start: int, values: List[str], flags: List[str]) -> Pa
                 p.error = "unknown option"
                 return p
             }
-            if contains(p.keys, token) { p.error = "duplicate option"; return p }
-            (mut p.keys).push(token)
+            if contains(p.keys, token) && !contains(repeat, token) {
+                p.error = "duplicate option"
+                return p
+            }
             if contains(values, token) {
                 if i + 1 >= args.len { p.error = "missing option value"; return p }
                 i += 1
@@ -48,8 +68,14 @@ fn parse(args: List[str], start: int, values: List[str], flags: List[str]) -> Pa
                     p.error = "missing option value"
                     return p
                 }
+                if contains(all_values(p, token), args[i]) {
+                    p.error = "duplicate option"
+                    return p
+                }
+                (mut p.keys).push(token)
                 (mut p.values).push(args[i])
             } else {
+                (mut p.keys).push(token)
                 (mut p.values).push("true")
             }
         } else {
@@ -143,7 +169,126 @@ fn format_error(p: Parsed, ssh: bool) -> str {
 }
 
 fn help() -> str {
-    "denward: refusal-only scaffold; data operations are unsupported\nUsage: denward version | help | stores | store mount|unmount | inspect | backup | verify | list | receive | send | restore | status | compare\nEncryption is the default selection. Plaintext requires --plaintext and --ack-plaintext-owner-held on held local media, never ssh. No data is read, written or verified by this scaffold."
+    "denward: census-only; it reads a tree and compares a tree, and refuses every other data operation\nUsage: denward version | help | census | compare | stores | store mount|unmount | inspect | backup | verify | list | receive | send | restore | status\n  denward census --source ROOT [--exclude PATH]...\n  denward compare --census FILE --expect-sha256 HEX --target ROOT [--map-owner OLD:NEW]... [--map-group OLD:NEW]...\nEncryption is the default selection. Plaintext requires --plaintext and --ack-plaintext-owner-held on held local media, never ssh. Nothing is backed up, restored or written by this build."
+}
+
+/// A census path: relative, at most 4096 bytes, components of at most 255 bytes, no empty, `.` or
+/// `..` component, no control character (U+0000 to U+001F, U+007F to U+009F) and no backslash.
+pub fn valid_census_path(s: str) -> bool {
+    if s.len == 0 || s.len > 4096 { return false }
+    for part in s.split("/") {
+        if part == "" || part == "." || part == ".." || part.len > 255 { return false }
+    }
+    for c in s.chars() {
+        let v = c as int
+        if v < 32 || v >= 127 && v <= 159 || v == 92 { return false }
+    }
+    true
+}
+
+fn id_value(s: str) -> int {
+    if !valid_number(s) || s.len > 10 { return 0 - 1 }
+    let n = s.to_int() else 0 - 1
+    if n > 4294967295 { return 0 - 1 }
+    n
+}
+
+/// `OLD:NEW`, two canonical decimal owner or group numbers up to 4294967295.
+pub fn valid_map(s: str) -> bool {
+    let parts = s.split(":")
+    parts.len == 2 && id_value(parts[0]) >= 0 && id_value(parts[1]) >= 0
+}
+
+// Flattened OLD, NEW pairs; "" when every map is valid and no OLD repeats, else the usage reason.
+fn maps(p: Parsed, key: str, mut out: List[int]) -> str {
+    for v in all_values(p, key) {
+        if !valid_map(v) { return "invalid map" }
+        let parts = v.split(":")
+        let old = id_value(parts[0])
+        var i = 0
+        while i < out.len {
+            if out[i] == old { return "duplicate map" }
+            i += 2
+        }
+        (mut out).push(old)
+        (mut out).push(id_value(parts[1]))
+    }
+    ""
+}
+
+/// A routed command line. `verb` is `census` or `compare` when the command reads a tree; otherwise
+/// it is empty and `code` is the exit status of a command this module has already answered.
+pub struct Request {
+    verb: str,
+    code: int,
+    source: str,
+    excludes: List[str],
+    census: str,
+    digest: str,
+    target: str,
+    owners: List[int],
+    groups: List[int],
+}
+
+fn answered(code: int) -> Request {
+    Request {
+        verb: "",
+        code: code,
+        source: "",
+        excludes: List[str](),
+        census: "",
+        digest: "",
+        target: "",
+        owners: List[int](),
+        groups: List[int](),
+    }
+}
+
+fn census_request(args: List[str]) -> Request {
+    let p = parse_repeating(args, 1, ["--source", "--exclude"], [], ["--exclude"])
+    let error = check(p, ["--source"], 0)
+    if error != "" { return answered(usage(error)) }
+    let excludes = all_values(p, "--exclude")
+    for e in excludes { if !valid_census_path(e) { return answered(usage("invalid exclude")) } }
+    var r = answered(0)
+    r.verb = "census"
+    r.source = value(p, "--source")
+    r.excludes = excludes
+    r
+}
+
+fn compare_request(args: List[str]) -> Request {
+    let p = parse_repeating(
+        args,
+        1,
+        ["--census", "--expect-sha256", "--target", "--map-owner", "--map-group"],
+        [],
+        ["--map-owner", "--map-group"],
+    )
+    let error = check(p, ["--census", "--expect-sha256", "--target"], 0)
+    if error != "" { return answered(usage(error)) }
+    var r = answered(0)
+    let owners = maps(p, "--map-owner", mut r.owners)
+    if owners != "" { return answered(usage(owners)) }
+    let groups = maps(p, "--map-group", mut r.groups)
+    if groups != "" { return answered(usage(groups)) }
+    r.verb = "compare"
+    r.census = value(p, "--census")
+    r.digest = value(p, "--expect-sha256")
+    r.target = value(p, "--target")
+    r
+}
+
+/// Route a command line: `census`, and `compare` with `--census`, come back checked for their
+/// modules; everything else is answered here by `run`.
+pub fn route(args: List[str]) -> Request {
+    if args.len > 256 { return answered(usage("argument limit")) }
+    for arg in args { if arg.bytes().len > 4096 { return answered(usage("argument limit")) } }
+    if args.len > 0 && args[0] == "census" { return census_request(args) }
+    if args.len > 0 && args[0] == "compare" && contains(args, "--census") {
+        return compare_request(args)
+    }
+    answered(run(args))
 }
 
 /// Parse only; every data path returns before any I/O capability is available.
@@ -154,7 +299,7 @@ pub fn run(args: List[str]) -> int {
     let command = args[0]
     if command == "version" || command == "--version" {
         if args.len != 1 { return usage("unexpected operand") }
-        print("denward 0.0.0-dev (refusal-only)")
+        print("denward 0.0.0-dev (census-only)")
         return 0
     }
     if command == "help" || command == "--help" {
