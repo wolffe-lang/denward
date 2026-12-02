@@ -32,7 +32,7 @@ def main():
     store = (ROOT / 'spec/stores-v1.md').read_text()
     require(all(t in store for t in ['macOS arm64', 'OpenSSH', 'encrypted volume', '**received**', '--commit', 'No transfer resume']), 'K07-mac-first-store')
     rows = json.loads((ROOT / 'tests/cli/cases.json').read_text())
-    require(len(rows) == 52 and len({r['id'] for r in rows}) == 52, 'K08-cli-fixture-census')
+    require(len(rows) == 67 and len({r['id'] for r in rows}) == 67, 'K08-cli-fixture-census')
     require({r['id'] for r in rows} >= {'C08-encrypted-default', 'C10-plaintext-ack-required', 'C12-no-implicit-plaintext', 'C17-ciphertext-verify-only', 'C18-keyed-verify'}, 'K09-refusal-boundaries')
     cli_test = runpy.run_path(str(ROOT / 'tests/cli/check.py'))
     sample = {'code': 2, 'err': 'denward: unsupported: encrypted-format-provider\n'}
@@ -63,13 +63,11 @@ def main():
         if re.search(r'[/]Users[/]|[/]home[/][^\s]+[/]lanes[/]|R-[a-z][a-z0-9]*-[0-9]+', text):
             bad.append(name)
     require(not bad, 'K17-publication-path-boundary')
-    source = '\n'.join(p.read_text() for p in (ROOT / 'src').rglob('*.lu'))
-    require(not re.search(r'\b(?:fs_|net_|process_)\w+|\bextern\b', source), 'K18-refusal-shell-no-data-io')
-    live = [ROOT / 'src/denward.lu', *sorted((ROOT / 'src/cli').rglob('*.lu'))]
-    imports = {m for p in live for m in re.findall(r'(?m)^\s*use[ \t]+([^\n]+)', p.read_text())}
-    command_pkg = (ROOT / 'src/wolf.pkg').read_text()
-    cli_pkg = (ROOT / 'src/cli/wolf.pkg').read_text()
-    require(imports == {'cli', 'std.str as text'} and re.search(r'capabilities:\s*\[env\]', command_pkg) and re.search(r'capabilities:\s*\[\]', cli_pkg) and 'deps:' not in command_pkg + cli_pkg, 'K19-refusal-shell-closed-import-boundary')
+    # The command may read; nothing reachable from it writes, removes, links or sets metadata.
+    boundary = runpy.run_path(str(ROOT / 'tools/check-boundary.py'))
+    files = boundary['sources']()
+    require(boundary['check'](files) == [], 'K18-read-only-command')
+    require(boundary['self_test'](files) == [], 'K19-read-only-command-self-test')
     # A container's memory limit is only a limit when swap cannot extend it.
     limits = []
     for name in tracked:
