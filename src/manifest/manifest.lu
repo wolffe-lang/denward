@@ -84,12 +84,20 @@ fn index(key: str) -> int {
         "object_count" => 40,
         "logical_bytes" => 41,
         "stored_object_bytes" => 42,
+        "root" => 43,
+        "root_dev" => 44,
+        "answered" => 45,
+        "sparse_candidates" => 46,
         _ => 0 - 1,
     }
 }
 
+/// Schema slots across both profiles; a key is admitted only where its record's list names it.
+fn slots() -> int { 47 }
+
 fn scalar_kind(k: int) -> int {
     if k == 2 { return 3 }
+    if k == 43 { return 0 }
     if k == 15 || k == 32 || k == 35 { return 2 }
     if k == 1 ||
         k == 8 ||
@@ -107,7 +115,7 @@ fn blank() -> Record {
     var s = List[str]()
     var n = List[int]()
     var seen = List[bool]()
-    for i in 0..43 {
+    for i in 0..slots() {
         (mut s).push("")
         (mut n).push(0)
         (mut seen).push(false)
@@ -239,7 +247,14 @@ fn literal(mut c: Cursor, token: str) -> () ! Errors {
     for b in token.bytes() { take_byte(mut c, b as int)? }
 }
 
-fn expected(kind: str) -> List[str] {
+fn expected(kind: str, census: bool) -> List[str] {
+    if census {
+        if kind == "census" {
+            return ["record", "schema", "tool_version", "root", "root_dev", "answered"]
+        }
+        if kind == "end" { return ["record", "file_count", "logical_bytes", "sparse_candidates"] }
+        if kind != "exclusion" && kind != "file" { return List[str]() }
+    }
     if kind == "header" {
         return [
             "record",
@@ -299,7 +314,7 @@ fn expected(kind: str) -> List[str] {
     List[str]()
 }
 
-fn record(raw: List[byte]) -> Record ! Errors {
+fn record(raw: List[byte], census: bool) -> Record ! Errors {
     let _valid = str_from_utf8(raw) else |_| { return manifest_syntax }
     var c = Cursor { raw: copy raw, at: 0 }
     var r = blank()
@@ -352,12 +367,12 @@ fn record(raw: List[byte]) -> Record ! Errors {
     }
     ws(mut c)
     if c.at != raw.len { return manifest_syntax }
-    let required = expected(r.strings[0])
+    let required = expected(r.strings[0], census)
     if required.len == 0 { return manifest_schema }
     var allowed = List[bool]()
-    for i in 0..43 { (mut allowed).push(false) }
+    for i in 0..slots() { (mut allowed).push(false) }
     for name in required { allowed[index(name)] = true }
-    for i in 0..43 { if r.present[i] != allowed[i] { return manifest_schema } }
+    for i in 0..slots() { if r.present[i] != allowed[i] { return manifest_schema } }
     r
 }
 
@@ -698,9 +713,9 @@ pub fn parse(mut source: fs.File, profile: Profile) -> Manifest ! Errors {
                     return manifest_order
                 }
                 region line_scratch {
-                    let parsed = record(line[0..line.len - 1])?
+                    let parsed = record(line[0..line.len - 1], false)?
                     var saved = blank()
-                    for i in 0..43 {
+                    for i in 0..slots() {
                         if parsed.strings[i].len > profile.text_bytes - retained {
                             return manifest_budget
                         }
@@ -724,4 +739,297 @@ pub fn parse(mut source: fs.File, profile: Profile) -> Manifest ! Errors {
     if line.len != 0 { return manifest_truncated }
     validate(result)?
     result
+}
+
+/// The strict census reader's state between records (census-v1). It holds only byte and integer
+/// buffers, so a caller can feed it one line at a time from inside a per-record region and keep no
+/// record: the previous path, the exclusions, the directories whose subtrees may still follow, and the
+/// link-group leaders with the words their aliases must repeat.
+pub struct Census {
+    phase: int,
+    answered: int,
+    last: List[byte],
+    excluded: List[byte],
+    excluded_at: List[int],
+    pending: List[byte],
+    pending_at: List[int],
+    leaders: List[byte],
+    leader_at: List[int],
+    leader_words: List[int],
+    leader_digests: List[byte],
+    files: int,
+    logical: int,
+    regular: int,
+}
+
+/// census-v1's ceiling on link groups, shared by the writer and this reader.
+pub fn census_groups() -> int { 300000 }
+
+/// A reader before its header.
+pub fn census_start() -> Census {
+    Census {
+        phase: 0,
+        answered: 0,
+        last: List[byte](),
+        excluded: List[byte](),
+        excluded_at: List[int](),
+        pending: List[byte](),
+        pending_at: List[int](),
+        leaders: List[byte](),
+        leader_at: List[int](),
+        leader_words: List[int](),
+        leader_digests: List[byte](),
+        files: 0,
+        logical: 0,
+        regular: 0,
+    }
+}
+
+/// The header's answered-word mask; zero before the header.
+pub fn census_answered(c: Census) -> int { c.answered }
+
+/// The number of exclusions read so far.
+pub fn census_exclusions(c: Census) -> int { c.excluded_at.len }
+
+/// Exclusion `k`'s path bytes.
+pub fn census_exclusion(c: Census, k: int) -> List[byte] {
+    c.excluded[c.excluded_at[k]..end_of(c.excluded_at, k, c.excluded.len)]
+}
+
+fn end_of(at: List[int], k: int, total: int) -> int {
+    if k + 1 < at.len { return at[k + 1] }
+    total
+}
+
+fn has_bit(mask: int, bit: int) -> bool {
+    var m = mask
+    var i = 0
+    while i < bit {
+        m = m / 2
+        i += 1
+    }
+    m % 2 == 1
+}
+
+// Unsigned byte order of `s` against `bytes[lo..hi]`: negative, zero or positive.
+fn order_in(s: str, bytes: List[byte], lo: int, hi: int) -> int {
+    var i = 0
+    while i < s.len && lo + i < hi {
+        let a = s.bytes()[i] as int
+        let b = bytes[lo + i] as int
+        if a != b { return a - b }
+        i += 1
+    }
+    s.len - (hi - lo)
+}
+
+/// `s` lies under the path `bytes[lo..hi]`.
+pub fn path_under(s: str, bytes: List[byte], lo: int, hi: int) -> bool {
+    let n = hi - lo
+    if s.len <= n || s.bytes()[n] != 47 as byte { return false }
+    var i = 0
+    while i < n {
+        if s.bytes()[i] != bytes[lo + i] { return false }
+        i += 1
+    }
+    true
+}
+
+/// `s` sorts after every path under the directory `bytes[lo..hi]`.
+pub fn path_passed(s: str, bytes: List[byte], lo: int, hi: int) -> bool {
+    let n = hi - lo
+    var i = 0
+    while i < n {
+        if i >= s.len { return false }
+        let a = s.bytes()[i] as int
+        let b = bytes[lo + i] as int
+        if a != b { return a > b }
+        i += 1
+    }
+    s.len > n && s.bytes()[n] as int > 47
+}
+
+fn last_slash(s: str) -> int {
+    var i = s.len - 1
+    while i >= 0 {
+        if s.bytes()[i] == 47 as byte { return i }
+        i -= 1
+    }
+    0 - 1
+}
+
+fn census_components(s: str) -> () ! Errors {
+    var run = 0
+    for b in s.bytes() {
+        if b == 47 as byte {
+            run = 0
+        } else {
+            run += 1
+            if run > 255 { return manifest_path }
+        }
+    }
+}
+
+fn set_last(mut c: Census, p: str) {
+    (mut c.last).reset()
+    for b in p.bytes() { (mut c.last).push(b) }
+}
+
+fn pop_int(mut xs: List[int]) {
+    let gone = (mut xs).pop() else |_| { return }
+}
+
+fn drop_tail(mut bytes: List[byte], n: int) {
+    while bytes.len > n {
+        let gone = (mut bytes).pop() else |_| { return }
+    }
+}
+
+/// The number of link-group leaders read so far; a new leader takes the next index.
+pub fn census_leaders(c: Census) -> int { c.leader_at.len }
+
+/// Leader `k`'s path bytes.
+pub fn census_leader_path(c: Census, k: int) -> List[byte] {
+    c.leaders[c.leader_at[k]..end_of(c.leader_at, k, c.leaders.len)]
+}
+
+/// The leader index of the link group whose first name is `p`, or -1.
+pub fn census_leader(c: Census, p: str) -> int {
+    var low = 0
+    var high = c.leader_at.len
+    while low < high {
+        let mid = low + (high - low) / 2
+        if order_in(p, c.leaders, c.leader_at[mid], end_of(c.leader_at, mid, c.leaders.len)) > 0 {
+            low = mid + 1
+        } else {
+            high = mid
+        }
+    }
+    if low < c.leader_at.len &&
+        order_in(p, c.leaders, c.leader_at[low], end_of(c.leader_at, low, c.leaders.len)) == 0 {
+        return low
+    }
+    0 - 1
+}
+
+fn leader_slots() -> List[int] { [8, 18, 19, 20, 26, 27, 28, 29, 30, 31, 32, 33, 34] }
+
+/// One census line without its LF, decoded with the census profile and checked against the records
+/// before it: header first, sorted exclusions, path-sorted files whose parents are declared, aliases
+/// that repeat their leader, and an `end` that recounts. The record is returned, never retained.
+pub fn census_line(mut c: Census, raw: List[byte]) -> Record ! Errors {
+    if c.phase == 3 { return manifest_order }
+    let r = record(raw, true)?
+    census_rules(mut c, r)?
+    r
+}
+
+fn census_rules(mut c: Census, r: Record) -> () ! Errors {
+    // A file record's own rules first, while `r` is whole; then its place among the others.
+    if r.strings[0] == "file" { file_rules(r)? }
+    let s = r.strings
+    let n = r.numbers
+    let kind = s[0]
+    if kind == "census" {
+        if c.phase != 0 { return manifest_order }
+        if n[1] != 1 || s[6] == "" || s[43] == "" || n[44] < 0 || n[45] < 0 || n[45] >= 1048576 {
+            return manifest_schema
+        }
+        for bit in [0, 1, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16] {
+            if !has_bit(n[45], bit) { return manifest_schema }
+        }
+        c.answered = n[45]
+        c.phase = 1
+        return
+    }
+    if c.phase == 0 { return manifest_order }
+    if kind == "exclusion" {
+        if c.phase != 1 { return manifest_order }
+        path(s[10], false)?
+        census_components(s[10])?
+        if s[14] != "explicit_owner_choice" || n[15] != 1 { return manifest_relation }
+        if c.last.len > 0 && order_in(s[10], c.last, 0, c.last.len) <= 0 { return manifest_order }
+        set_last(mut c, s[10])
+        (mut c.excluded_at).push(c.excluded.len)
+        for b in s[10].bytes() { (mut c.excluded).push(b) }
+        return
+    }
+    if kind == "end" {
+        if n[39] != c.files || n[41] != c.logical || n[46] < 0 || n[46] > c.regular {
+            return manifest_relation
+        }
+        c.phase = 3
+        return
+    }
+    if kind != "file" { return manifest_order }
+    if c.phase == 1 {
+        c.phase = 2
+        (mut c.last).reset()
+    }
+    census_components(s[10])?
+    let t = s[17]
+    if t == "deleted" || s[21] != "" || s[22] != "" || n[35] != 0 || n[36] != 0 {
+        return manifest_relation
+    }
+    if !has_bit(c.answered, 13) && n[27] != 0 ||
+        !has_bit(c.answered, 15) && n[29] != 0 ||
+        !has_bit(c.answered, 17) && n[31] != 0 {
+        return manifest_relation
+    }
+    if c.last.len > 0 && order_in(s[10], c.last, 0, c.last.len) <= 0 { return manifest_order }
+    set_last(mut c, s[10])
+    for k in 0..c.excluded_at.len {
+        let lo = c.excluded_at[k]
+        let hi = end_of(c.excluded_at, k, c.excluded.len)
+        if order_in(s[10], c.excluded, lo, hi) == 0 || path_under(s[10], c.excluded, lo, hi) {
+            return manifest_relation
+        }
+    }
+    while c.pending_at.len > 0 {
+        let top = c.pending_at.len - 1
+        let lo = c.pending_at[top]
+        if !path_passed(s[10], c.pending, lo, c.pending.len) { break }
+        drop_tail(mut c.pending, lo)
+        pop_int(mut c.pending_at)
+    }
+    let slash = last_slash(s[10])
+    if slash >= 0 {
+        var found = false
+        for k in 0..c.pending_at.len {
+            let lo = c.pending_at[k]
+            let hi = end_of(c.pending_at, k, c.pending.len)
+            if hi - lo == slash && path_under(s[10], c.pending, lo, hi) { found = true }
+        }
+        if !found { return manifest_relation }
+    }
+    if t == "dir" {
+        (mut c.pending_at).push(c.pending.len)
+        for b in s[10].bytes() { (mut c.pending).push(b) }
+    } else if t == "file" {
+        c.regular += 1
+        if s[24] != "" {
+            if c.leader_at.len >= census_groups() { return manifest_budget }
+            (mut c.leader_at).push(c.leaders.len)
+            for b in s[10].bytes() { (mut c.leaders).push(b) }
+            for k in leader_slots() { (mut c.leader_words).push(n[k]) }
+            for b in s[9].bytes() { (mut c.leader_digests).push(b) }
+        }
+    } else if t == "hardlink" {
+        let k = census_leader(c, s[25])
+        if k < 0 { return manifest_relation }
+        let slots = leader_slots()
+        for i in 0..slots.len {
+            if c.leader_words[k * slots.len + i] != n[slots[i]] { return manifest_relation }
+        }
+        for i in 0..64 {
+            if c.leader_digests[k * 64 + i] != s[9].bytes()[i] { return manifest_relation }
+        }
+    }
+    c.files += 1
+    c.logical = add(c.logical, n[8])?
+}
+
+/// A census that ended without its `end` record is truncated.
+pub fn census_finish(c: Census) -> () ! Errors {
+    if c.phase != 3 { return manifest_truncated }
 }
