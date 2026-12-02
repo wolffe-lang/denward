@@ -1,0 +1,13 @@
+engine ./engine.sh --env=PATH=/opt/s263-rust/bin:/usr/local/bin:/usr/bin:/bin
+floor 35 ../../..
+rig rows.manifest committed=../..:HEAD:tools/census-witness/rows.manifest
+rig step.sh committed=../..:HEAD:tools/census-witness/step.sh
+rig inner.sh committed=../..:HEAD:tools/census-witness/inner.sh
+rig engine.sh committed=../..:HEAD:tools/census-witness/engine.sh
+rig ../age-witness/affinity.py committed=../..:HEAD:tools/age-witness/affinity.py
+rig ../link-static committed=../..:HEAD:tools/link-static
+rig ../../tests/census/check.py committed=../..:HEAD:tests/census/check.py
+rig ../../tests/census/model.py committed=../..:HEAD:tests/census/model.py
+rig ../../tests/census/seam.py committed=../..:HEAD:tests/census/seam.py
+rig ../../tests/census/memory.py committed=../..:HEAD:tests/census/memory.py
+step census-rows image=localhost/r41-toolchain:1 tools=bash,python3,git,clang,gcc,tar,cp script=step.sh -- rows
