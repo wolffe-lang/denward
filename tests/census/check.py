@@ -868,17 +868,16 @@ def compare_census_order(ctx, d):
 def compare_never_writes(ctx, d):
     top = build_home(d / 'home')
     data = take(ctx, top)
-    k = Keep(top / 'Documents')
-    (top / 'Documents' / 'extra').write_bytes(b'one extra name, so compare walks a failing tree too\n')
-    k.restore()
+    # One changed mode, so compare also walks a failing tree; it is not an extra name, which the plant
+    # of this change stops reporting.
+    (top / '.profile').chmod(0o600)
     before = target_view(top, False)
     code, out, err = compare(ctx, data, top)
     if code != 1 or err:
         fail('failing-compare exit=%d' % code)
     if target_view(top, False) != before:
         fail('target-changed-by-failing-compare')
-    (top / 'Documents' / 'extra').unlink()
-    k.restore()
+    (top / '.profile').chmod(0o644)
     before = target_view(top, False)
     code, out, err = compare(ctx, data, top)
     if code != 0 or err:
