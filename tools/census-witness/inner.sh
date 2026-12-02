@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Inside the image: the native gate as root (owner rows run), the census rows alone, or the
-# census memory row on the memory-backed mount.
+# Inside the image: the native gate as root (owner rows run); the boundary, CLI or census rows
+# alone; or the census memory row on the memory-backed mount.
 set -eu
 cd "$CENSUS_ROOT"
 python3 -I tools/age-witness/affinity.py "$CENSUS_CPUS"
@@ -19,6 +19,16 @@ build() { # mode output: a static release or default command, linked as the gate
     "$wolf" build ${extra[@]+"${extra[@]}"} --deny-warnings src/denward.lu -o "$2"
 }
 case "$1" in
+  boundary)
+    bad=0
+    python3 -I tools/check-boundary.py || bad=1
+    python3 -I tools/check-boundary.py --self-test || bad=1
+    exit $bad
+    ;;
+  cli)
+    build release "$CENSUS_OUT/bin/denward-cli"
+    python3 -I tests/cli/check.py --program "$CENSUS_OUT/bin/denward-cli" --workspace "$CENSUS_OUT/cli"
+    ;;
   native)
     export DENWARD_WORKSPACE="$CENSUS_OUT/gate" DENWARD_REQUIRE_ROOT=1
     python3 -I tools/gate.py --suite native
