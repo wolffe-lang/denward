@@ -1,0 +1,436 @@
+//! `denward compare --census`: a tree checked against a census whose digest is held elsewhere.
+//!
+//! The census file is digested whole before the target is opened, then read again one record at a
+//! time and merged with a no-follow walk of the target in the same path order. Nothing here opens a
+//! file for writing; the only change compare makes is the access times its reads move.
+
+use manifest
+use std.fs
+use std.x.crypto.sha2
+use tree
+
+error Refused = {
+    census_digest,
+    census_io,
+    target_not_found,
+    target_not_directory,
+    target_denied,
+    target_io,
+    target_changed,
+    manifest_syntax,
+    manifest_duplicate_key,
+    manifest_schema,
+    manifest_budget,
+    manifest_order,
+    manifest_relation,
+    manifest_path,
+    manifest_truncated,
+    manifest_io,
+    directory_budget,
+    output_io,
+}
+
+/// What one comparison keeps between records: the reader's state, the census directories whose
+/// subtrees are not looked at again, and for each link group the target inode its names must share.
+struct State {
+    o: tree.Out,
+    reader: manifest.Census,
+    owners: List[int],
+    groups: List[int],
+    precision_ns: bool,
+    entries: int,
+    mismatches: int,
+    have_target: bool,
+    sup: List[byte],
+    sup_at: List[int],
+    t_set: List[bool],
+    t_dev: List[int],
+    t_ino: List[int],
+    t_nlink: List[int],
+    t_count: List[int],
+}
+
+fn has_bit(mask: int, bit: int) -> bool {
+    var m = mask
+    var i = 0
+    while i < bit {
+        m = m / 2
+        i += 1
+    }
+    m % 2 == 1
+}
+
+fn mapped(maps: List[int], id: int) -> int {
+    var i = 0
+    while i + 1 < maps.len {
+        if maps[i] == id { return maps[i + 1] }
+        i += 2
+    }
+    id
+}
+
+fn line_out(mut st: State, word: str, reason: str, p: str) -> () ! Refused {
+    tree.put(mut st.o, "{word} {reason} ")
+    tree.put_quoted(mut st.o, p)
+    tree.put(mut st.o, "\n")
+    tree.settle_text(mut st.o) else |_| { return output_io }
+}
+
+fn mismatch(mut st: State, reason: str, p: str) -> () ! Refused {
+    st.mismatches += 1
+    line_out(mut st, "MISMATCH", reason, p)?
+}
+
+fn step(mut w: tree.Walker) -> bool ! Refused {
+    tree.next(mut w) else |e| match e {
+        walk_gone => { return target_changed },
+        walk_invalid => { return target_changed },
+        walk_denied => { return target_denied },
+        walk_io => { return target_io },
+        walk_name_utf8 => { return target_io },
+        walk_path_unsupported => { return target_io },
+        walk_directory_budget => { return directory_budget },
+    }
+}
+
+fn look(mut w: tree.Walker) -> fs.Info ! Refused {
+    tree.look(mut w) else |e| match e {
+        walk_gone => { return target_changed },
+        walk_invalid => { return target_changed },
+        walk_denied => { return target_denied },
+        walk_io => { return target_io },
+        walk_name_utf8 => { return target_io },
+        walk_path_unsupported => { return target_io },
+        walk_directory_budget => { return directory_budget },
+    }
+}
+
+fn file_digest(path: str) -> str ! {io} {
+    var f = fs.open(path) else |_| { return io }
+    var h = sha2.new256()
+    var buf = List[byte]()
+    var failed = false
+    loop {
+        let _count = fs.read_into(mut f, mut buf, 131072) else |e| match e {
+            eof => { break },
+            io => {
+                failed = true
+                break
+            },
+        }
+        sha2.update256(mut h, buf)
+    }
+    fs.close(take f) else |_| {}
+    if failed { return io }
+    sha2.to_hex(sha2.final256(take h))
+}
+
+fn target_digest(mut w: tree.Walker, before: fs.Info) -> str ! Refused {
+    var f = tree.open_file(mut w) else |e| match e {
+        walk_gone => { return target_changed },
+        walk_invalid => { return target_changed },
+        walk_denied => { return target_denied },
+        walk_io => { return target_io },
+        walk_name_utf8 => { return target_io },
+        walk_path_unsupported => { return target_io },
+        walk_directory_budget => { return target_io },
+    }
+    var h = sha2.new256()
+    var buf = List[byte]()
+    var total: int = 0
+    var failed = false
+    loop {
+        let n = fs.read_into(mut f, mut buf, 131072) else |e| match e {
+            eof => { break },
+            io => {
+                failed = true
+                break
+            },
+        }
+        sha2.update256(mut h, buf)
+        total += n
+    }
+    let after = fs.fstat_record(mut f) else |_| {
+        failed = true
+        copy before
+    }
+    fs.close(take f) else |_| {}
+    if failed { return target_io }
+    if after.dev != before.dev ||
+        after.ino != before.ino ||
+        after.size != before.size ||
+        after.mtime_s != before.mtime_s ||
+        after.mtime_ns != before.mtime_ns ||
+        total != before.size {
+        return target_changed
+    }
+    sha2.to_hex(sha2.final256(take h))
+}
+
+fn link_text(mut w: tree.Walker) -> List[byte] ! Refused {
+    tree.link_text(mut w) else |e| match e {
+        walk_gone => { return target_changed },
+        walk_invalid => { return target_changed },
+        walk_denied => { return target_denied },
+        walk_io => { return target_io },
+        walk_name_utf8 => { return target_io },
+        walk_path_unsupported => { return target_io },
+        walk_directory_budget => { return target_io },
+    }
+}
+
+fn same_bytes(a: List[byte], s: str) -> bool {
+    if a.len != s.len { return false }
+    for i in 0..a.len { if a[i] != s.bytes()[i] { return false } }
+    true
+}
+
+fn equal_or_under(p: List[byte], e: List[byte]) -> bool {
+    if p.len < e.len { return false }
+    for i in 0..e.len { if p[i] != e[i] { return false } }
+    p.len == e.len || p[e.len] == 47 as byte
+}
+
+// A census directory missing or mistyped on the target: nothing under it is reported again.
+fn suppress(mut st: State, p: str) {
+    (mut st.sup_at).push(st.sup.len)
+    for b in p.bytes() { (mut st.sup).push(b) }
+}
+
+fn pop_int(mut xs: List[int]) {
+    let gone = (mut xs).pop() else |_| { return }
+}
+
+fn drop_tail(mut xs: List[byte], n: int) {
+    while xs.len > n {
+        let gone = (mut xs).pop() else |_| { return }
+    }
+}
+
+fn suppressed(mut st: State, p: str) -> bool {
+    while st.sup_at.len > 0 {
+        let lo = st.sup_at[st.sup_at.len - 1]
+        if !manifest.path_passed(p, st.sup, lo, st.sup.len) { break }
+        drop_tail(mut st.sup, lo)
+        pop_int(mut st.sup_at)
+    }
+    for k in 0..st.sup_at.len {
+        let lo = st.sup_at[k]
+        var hi = st.sup.len
+        if k + 1 < st.sup_at.len { hi = st.sup_at[k + 1] }
+        if manifest.path_under(p, st.sup, lo, hi) { return true }
+    }
+    false
+}
+
+// The current target entry has no census record: report it unless an exclusion covers it, and never
+// descend into it.
+fn extra(mut st: State, mut w: tree.Walker) -> () ! Refused {
+    tree.block(mut w)
+    let p = tree.entry_bytes(w)
+    for k in 0..manifest.census_exclusions(st.reader) {
+        if equal_or_under(p, manifest.census_exclusion(st.reader, k)) { return }
+    }
+    mismatch(mut st, "extra", tree.entry_path(w))?
+}
+
+fn keep_leader(mut st: State, k: int, info: fs.Info) {
+    st.t_set[k] = true
+    st.t_dev[k] = info.dev
+    st.t_ino[k] = info.ino
+    st.t_nlink[k] = info.nlink
+    st.t_count[k] = 1
+}
+
+// A census record and a target entry with the same path: the first difference, if any.
+fn matched(mut st: State, mut w: tree.Walker, r: manifest.Record) -> () ! Refused {
+    let s = r.strings
+    let n = r.numbers
+    let p = s[10]
+    let t = s[17]
+    let info = look(mut w)?
+    if n[26] != info.atime_s || st.precision_ns && n[27] != info.atime_ns {
+        line_out(mut st, "NOTE", "atime", p)?
+    }
+    var want = 0
+    if t == "dir" { want = 1 }
+    if t == "symlink" { want = 3 }
+    if info.kind != want {
+        if info.kind == 1 { tree.block(mut w) }
+        if t == "dir" { suppress(mut st, p) }
+        mismatch(mut st, "type", p)?
+        return
+    }
+    if t == "hardlink" {
+        let k = manifest.census_leader(st.reader, s[25])
+        if !st.t_set[k] {
+            keep_leader(mut st, k, info)
+        } else if st.t_dev[k] != info.dev || st.t_ino[k] != info.ino {
+            mismatch(mut st, "link_split", p)?
+            return
+        } else {
+            st.t_count[k] = st.t_count[k] + 1
+        }
+    }
+    if t == "file" && s[24] != "" {
+        let k = manifest.census_leader(st.reader, p)
+        keep_leader(mut st, k, info)
+    }
+    var reason = ""
+    if info.mode != n[18] {
+        reason = "mode"
+    } else if mapped(st.owners, n[19]) != info.uid {
+        reason = "owner"
+    } else if mapped(st.groups, n[20]) != info.gid {
+        reason = "group"
+    } else if want == 0 && info.size != n[8] {
+        reason = "length"
+    }
+    if reason == "" && want == 0 {
+        let digest = target_digest(mut w, info)?
+        if digest != s[9] { reason = "content" }
+    }
+    if reason == "" && want == 3 {
+        let text = link_text(mut w)?
+        if !same_bytes(text, s[25]) { reason = "link_text" }
+    }
+    if reason == "" && (n[28] != info.mtime_s || st.precision_ns && n[29] != info.mtime_ns) {
+        reason = "mtime"
+    }
+    if reason == "" && t == "file" && s[24] == "" && info.nlink > 1 { reason = "link_joined" }
+    if reason != "" { mismatch(mut st, reason, p)? }
+}
+
+fn one_line(mut st: State, mut w: tree.Walker, line: List[byte], root: fs.Info) -> () ! Refused {
+    let r = manifest.census_line(mut st.reader, line)?
+    let kind = r.strings[0]
+    if kind == "census" {
+        st.precision_ns = has_bit(r.numbers[45], 15) && fs.answered(root, 15)
+        return
+    }
+    if kind != "file" { return }
+    st.entries += 1
+    while st.t_set.len < manifest.census_leaders(st.reader) {
+        (mut st.t_set).push(false)
+        (mut st.t_dev).push(0)
+        (mut st.t_ino).push(0)
+        (mut st.t_nlink).push(0)
+        (mut st.t_count).push(0)
+    }
+    let p = r.strings[10]
+    while st.have_target && tree.order_with(w, p) < 0 {
+        region before {
+            extra(mut st, mut w)?
+        }
+        st.have_target = step(mut w)?
+    }
+    if suppressed(mut st, p) { return }
+    if st.have_target && tree.order_with(w, p) == 0 {
+        matched(mut st, mut w, r)?
+        st.have_target = step(mut w)?
+    } else {
+        if r.strings[17] == "dir" { suppress(mut st, p) }
+        mismatch(mut st, "missing", p)?
+    }
+}
+
+fn check(mut st: State, census: str, expect: str, target: str) -> () ! Refused {
+    var w = tree.open(target, false) else |e| match e {
+        walk_gone => { return target_not_found },
+        walk_invalid => { return target_not_directory },
+        walk_denied => { return target_denied },
+        walk_io => { return target_io },
+        walk_name_utf8 => { return target_io },
+        walk_path_unsupported => { return target_io },
+        walk_directory_budget => { return directory_budget },
+    }
+    let root = tree.root_info(w)
+    var f = fs.open(census) else |_| { return census_io }
+    var h = sha2.new256()
+    var buf = List[byte]()
+    var line = List[byte]()
+    st.have_target = step(mut w)?
+    loop {
+        let _count = fs.read_into(mut f, mut buf, 131072) else |e| match e {
+            eof => { break },
+            io => { return manifest_io },
+        }
+        sha2.update256(mut h, buf)
+        for b in buf {
+            if b == 10 as byte {
+                region record {
+                    one_line(mut st, mut w, line, root)?
+                }
+                (mut line).reset()
+            } else {
+                if line.len >= 1048575 { return manifest_budget }
+                (mut line).push(b)
+            }
+        }
+    }
+    fs.close(take f) else |_| {}
+    if line.len != 0 { return manifest_truncated }
+    manifest.census_finish(st.reader)?
+    while st.have_target {
+        region after {
+            extra(mut st, mut w)?
+        }
+        st.have_target = step(mut w)?
+    }
+    if sha2.to_hex(sha2.final256(take h)) != expect { return census_digest }
+    for k in 0..st.t_set.len {
+        if st.t_set[k] && st.t_nlink[k] > st.t_count[k] {
+            region leader {
+                let p = str_from_utf8(manifest.census_leader_path(st.reader, k)) else ""
+                mismatch(mut st, "link_joined", p)?
+            }
+        }
+    }
+    tree.close(take w)
+}
+
+/// Compare the tree at `target` with the census file at `census`, whose SHA-256 must be `expect`.
+/// `owners` and `groups` are flattened OLD, NEW pairs. Exit 0 when every record matches, 1 on a
+/// mismatch or a named refusal.
+pub fn run(census: str, expect: str, target: str, owners: List[int], groups: List[int]) -> int {
+    let first = file_digest(census) else |_| {
+        eprint("denward: refused: census_io")
+        return 1
+    }
+    if first != expect {
+        eprint("denward: refused: census_digest")
+        return 1
+    }
+    var st = State {
+        o: tree.out(),
+        reader: manifest.census_start(),
+        owners: copy owners,
+        groups: copy groups,
+        precision_ns: false,
+        entries: 0,
+        mismatches: 0,
+        have_target: false,
+        sup: List[byte](),
+        sup_at: List[int](),
+        t_set: List[bool](),
+        t_dev: List[int](),
+        t_ino: List[int](),
+        t_nlink: List[int](),
+        t_count: List[int](),
+    }
+    check(mut st, census, expect, target) else |e| {
+        tree.flush_text(mut st.o) else |_| {}
+        eprint("denward: refused: {e}")
+        return 1
+    }
+    if st.mismatches > 0 {
+        tree.put(mut st.o, "COMPARE failed mismatches={st.mismatches}\n")
+        tree.flush_text(mut st.o) else |_| { return 1 }
+        return 1
+    }
+    var precision = "s"
+    if st.precision_ns { precision = "ns" }
+    tree.put(mut st.o, "COMPARE ok entries={st.entries} precision={precision}\n")
+    tree.flush_text(mut st.o) else |_| { return 1 }
+    0
+}
