@@ -47,6 +47,7 @@ def main():
     step('public-text-self-test', [sys.executable, '-I', str(ROOT / 'tools/check-public-text'), '--self-test'], env)
     step('public-text', [sys.executable, '-I', str(ROOT / 'tools/check-public-text')], env)
     step('postures-self-test', [sys.executable, '-I', str(ROOT / 'tools/age-witness/postures.py'), '--self-test'], env)
+    step('boundary-self-test', [sys.executable, '-I', str(ROOT / 'tools/check-boundary.py'), '--self-test'], env)
     if a.suite == 'core':
         return
     machine = platform.machine().lower()
@@ -95,6 +96,7 @@ def main():
     out = ROOT / 'target/bin'
     out.mkdir(parents=True, exist_ok=True)
     step('build-command', [str(wolf), 'build', '--release', '--deny-warnings', 'src/denward.lu', '-o', str(out / 'denward')], env)
+    step('build-command-default', [str(wolf), 'build', '--deny-warnings', 'src/denward.lu', '-o', str(out / 'denward-default')], env)
     step('build-unit', [str(wolf), 'build', '--deny-warnings', 'src/unit/main.lu', '-o', str(out / 'cli-unit')], env)
     if actual == 'linux-x86_64':
         headers = subprocess.check_output(['readelf', '-l', str(out / 'denward')], text=True)
@@ -103,6 +105,11 @@ def main():
         print('PASS static-linux-command', flush=True)
     step('cli-unit', [str(out / 'cli-unit')], env)
     step('cli-e2e', [sys.executable, '-I', str(ROOT / 'tests/cli/check.py'), '--program', str(out / 'denward'), '--workspace', str(work)], env)
+    # Census and compare rows on both builds; the seam copy is built here and never installed.
+    root_rows = ['--require-root'] if os.environ.get('DENWARD_REQUIRE_ROOT') == '1' else []
+    for mode, program in [('release', out / 'denward'), ('default', out / 'denward-default')]:
+        step('census-compare-' + mode, [sys.executable, '-I', str(ROOT / 'tests/census/check.py'), '--program', str(program), '--workspace', str(work / ('census-' + mode)), *root_rows], env)
+    step('census-seam', [sys.executable, '-I', str(ROOT / 'tests/census/seam.py'), '--wolf', str(wolf), '--workspace', str(work / 'census-seam')], env)
     step('manifest-default-and-release', [sys.executable, '-I', str(ROOT / 'tools/manifest-gate.py'), '--workspace', str(work / 'manifest')], env)
     step('age-vector-data', [sys.executable, '-I', str(ROOT / 'tools/fetch-age-vectors.py')], env)
     step('age-default-and-release', [sys.executable, '-I', str(ROOT / 'tools/age-gate.py'), '--workspace', str(work / 'age'), '--data', str(ROOT / '.work/age-vectors')], env)
