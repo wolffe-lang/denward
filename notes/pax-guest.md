@@ -106,3 +106,4 @@ These results come before any guest run.
 - **Red.** Against the command before census and compare, built from `f8551cd`'s source:
   - all 8 rehearsal rows are red with `unknown command`;
   - all 5 guest rows are red: the moments at their version line (`refusal-only`), and the equality rows on an empty census.
+  - That command was built twice, once for a trial run and once for the record. The two builds have different digests, because each was given its source by an absolute path under its own output directory, and the build records the path. No claim rests on that digest.
