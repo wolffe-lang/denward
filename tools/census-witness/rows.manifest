@@ -3,6 +3,7 @@ floor 35 ../../..
 rig rows.manifest committed=../..:HEAD:tools/census-witness/rows.manifest
 rig step.sh committed=../..:HEAD:tools/census-witness/step.sh
 rig inner.sh committed=../..:HEAD:tools/census-witness/inner.sh
+rig preflight.py committed=../..:HEAD:tools/census-witness/preflight.py
 rig engine.sh committed=../..:HEAD:tools/census-witness/engine.sh
 rig ../age-witness/affinity.py committed=../..:HEAD:tools/age-witness/affinity.py
 rig ../link-static committed=../..:HEAD:tools/link-static
