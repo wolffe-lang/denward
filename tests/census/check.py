@@ -145,7 +145,8 @@ def build_home(top):
     (ssh / 'id_ed25519').write_bytes(b'fixture key, not a key\n')
     (ssh / 'id_ed25519').chmod(0o600)
     (ssh / 'authorized_keys').write_bytes(b'')
-    for name in ['a', 'a-b', 'a.c', 'a b', 'a0', 'A', 'zé', 'été', 'quote"d', 'tab\tname']:
+    # No two names differ only by case: macOS volumes fold case by default.
+    for name in ['a', 'a-b', 'a.c', 'a b', 'a0', 'B', 'zé', 'été', 'quote"d', 'semi;colon']:
         if name == 'a':
             (top / name).mkdir()
             (top / name / 'x').write_bytes(b'under a\n')
@@ -410,12 +411,12 @@ def census_path_order(ctx, d):
     top.mkdir()
     (top / 'a').mkdir()
     (top / 'a' / 'x').write_bytes(b'x')
-    for name in ['a-b', 'a.c', 'a b', 'a0', 'A', 'é', 'zé', 'z', '~']:
+    for name in ['a-b', 'a.c', 'a b', 'a0', 'B', 'é', 'zé', 'z', '~']:
         (top / name).write_bytes(b'.')
     seal(top)
     _, files = agree(ctx, top)
     order = [f['path'] for f in files]
-    if order[:5] != ['A', 'a', 'a b', 'a-b', 'a.c'] or order.index('a/x') != order.index('a.c') + 1:
+    if order[:5] != ['B', 'a', 'a b', 'a-b', 'a.c'] or order.index('a/x') != order.index('a.c') + 1:
         fail('order ' + repr(order))
 
 
@@ -459,6 +460,14 @@ def census_long_names(ctx, d):
         os.close(fd)
     refused(ctx, top, 'source_path_unsupported', leaf_dir + '/' + 'g' * 17)
     print('NOTE census_long_names component-over-255 reason=no-host-makes-one')
+
+
+def census_name_rules(ctx, d):
+    for name in ['tab\tname', 'back\\slash', 'del\x7fete']:
+        top = d / ('tree-%d' % len(name.encode()) + name[:3])
+        (top / 'd').mkdir(parents=True)
+        (top / 'd' / name).write_bytes(b'x')
+        refused(ctx, top, 'source_path_unsupported', 'd/' + name)
 
 
 def census_name_not_utf8(ctx, d):
@@ -891,9 +900,33 @@ def compare_never_writes(ctx, d):
         fail('target-changed-by-passing-compare')
 
 
+def remove_tree(top):
+    """Remove a workspace through held directories, so paths past the host's path limit and
+    mode-0 directories left by root rows go too."""
+    def clear(fd):
+        for name in os.listdir(fd):
+            st = os.lstat(name, dir_fd=fd)
+            if stat.S_ISDIR(st.st_mode):
+                os.chmod(name, 0o700, dir_fd=fd)
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                try:
+                    clear(child)
+                finally:
+                    os.close(child)
+                os.rmdir(name, dir_fd=fd)
+            else:
+                os.unlink(name, dir_fd=fd)
+    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        clear(fd)
+    finally:
+        os.close(fd)
+    os.rmdir(top)
+
+
 ROWS = [census_regular_digest, census_modes_full, census_mode_zero, census_unreadable, census_owner_numeric,
         census_times_ns, census_symlink_text, census_hardlink_groups, census_hardlink_outside, census_exclude,
-        census_path_order, census_long_names, census_name_not_utf8, census_special, census_sparse_candidate,
+        census_path_order, census_long_names, census_name_rules, census_name_not_utf8, census_special, census_sparse_candidate,
         census_roundtrip, compare_identical_cp, compare_identical_tar, compare_missing_entry, compare_extra_entry,
         compare_content_same_length, compare_mode, compare_owner, compare_owner_map, compare_mtime_s,
         compare_mtime_ns, compare_precision_s, compare_dir_mtime, compare_link_text, compare_type,
@@ -912,10 +945,7 @@ def main():
     program = a.program.resolve()
     work = a.workspace.resolve()
     if work.exists():
-        for p in sorted(work.rglob('*'), reverse=True):
-            if p.is_dir() and not p.is_symlink():
-                p.chmod(0o700)
-        shutil.rmtree(work)
+        remove_tree(work)
     work.mkdir(parents=True)
     ctx = Ctx(program, work, a.require_root)
     counts = {'PASS': 0, 'FAIL': 0, 'NOT-RUN': 0}
