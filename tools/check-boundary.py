@@ -101,9 +101,19 @@ def check(files):
     for pkg, caps in CAPABILITIES.items():
         text = files.get(pkg, '')
         found = re.findall(r'capabilities:\s*(\[[^\]]*\])', text)
-        if found != [caps] or 'deps:' in text:
+        if found != [caps] or not local_deps(text):
             bad.append('package ' + pkg)
     return bad
+
+
+def local_deps(text):
+    """A package may depend only on the command's own modules, each by its sibling directory."""
+    if 'deps:' not in text:
+        return True
+    body = text.split('deps:', 1)[1]
+    deps = re.findall(r'(\w+):\s*\{\s*path:\s*"([^"]*)"\s*\}', body)
+    entries = len(re.findall(r'\w+:\s*\{', body))
+    return bool(deps) and len(deps) == entries and all(n in LOCAL and path == '../' + n for n, path in deps)
 
 
 MUTATIONS = [
