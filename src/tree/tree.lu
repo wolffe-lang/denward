@@ -19,8 +19,12 @@ pub error Errors = {
     walk_directory_budget,
 }
 
-/// census-v1's ceiling on one directory's listing.
-pub fn directory_limit() -> int { 300000 }
+/// census-v1's ceiling on one directory's listing, from the measured peak (census-v1, Ceilings).
+pub fn directory_limit() -> int { 65536 }
+
+/// census-v1's ceiling on the entries listed by the directories on the current path together: the
+/// walk keeps one sorted listing per held directory, so depth multiplies what one listing costs.
+pub fn path_limit() -> int { 131072 }
 
 /// The walk's state. Keys are entry names, plus a second, descending key `name/` for each
 /// directory, so that sorting one directory's keys by bytes yields full-path order across levels.
@@ -41,6 +45,8 @@ pub struct Walker {
     frame_lo: List[int],
     frame_at: List[int],
     frame_path: List[int],
+    frame_entries: List[int],
+    stacked: int,
     path: List[byte],
     current: int,
     fault: List[byte],
@@ -74,6 +80,8 @@ pub fn open(root: str, strict: bool) -> Walker ! Errors {
         frame_lo: List[int](),
         frame_at: List[int](),
         frame_path: List[int](),
+        frame_entries: List[int](),
+        stacked: 0,
         path: List[byte](),
         current: 0 - 1,
         fault: List[byte](),
@@ -221,10 +229,12 @@ fn enter(mut w: Walker, take d: fs.File, path_before: int) -> () ! Errors {
             io => { set_fault(mut w, List[byte]()); return walk_io },
             unsupported => { set_fault(mut w, List[byte]()); return walk_io },
         }
-        if es.len > directory_limit() {
+        if es.len > directory_limit() || es.len > path_limit() - w.stacked {
             set_fault(mut w, List[byte]())
             return walk_directory_budget
         }
+        w.stacked += es.len
+        (mut w.frame_entries).push(es.len)
         for e in es {
             var kind = e.kind
             let rule = name_rule(e.name)
@@ -284,6 +294,7 @@ fn leave(mut w: Walker) {
     let f = w.frame_lo.len - 1
     let lo = w.frame_lo[f]
     let back = w.frame_path[f]
+    w.stacked -= w.frame_entries[f]
     if lo < w.key_at.len {
         let names = w.key_at[lo]
         truncate_bytes(mut w.names, names)
@@ -299,6 +310,7 @@ fn leave(mut w: Walker) {
     truncate_ints(mut w.frame_lo, f)
     truncate_ints(mut w.frame_at, f)
     truncate_ints(mut w.frame_path, f)
+    truncate_ints(mut w.frame_entries, f)
     let d = (mut w.dirs).pop() else |_| { return }
     fs.close(take d) else |_| {}
 }
