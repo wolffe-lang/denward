@@ -98,7 +98,12 @@ These results come before any guest run.
   - and `exit_group`, which strace does not count.
 
   The PAX kernel at the old installation's commit, `0e11e2932ce79462610052dddd403f82e7dcbacc` (`kernel/user/user.lu`, sha256 `9e38019256d6397d0a9411adf77b0013d84f3f376e0fd89d818dbe35acad5854`), has a handler for each call except two. `set_robust_list` and `rseq` answer -ENOSYS, as at trunk; the kernel's notes say glibc tolerates both. So the prediction that every call is one the kernel serves is false as written, for those two.
-  - Only the counts were taken, not the arguments. In that kernel, `fcntl` serves F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL, F_SETFL and F_GETPIPE_SZ, and refuses any other command by name. `getrandom` without GRND_INSECURE needs RDRAND. A guest run shows any refusal by name.
+  - The arguments came from a second run. It traced `fcntl`, `getrandom` and `prlimit64` with their arguments over one census and one compare of the fixture. Both made only these calls, every one of which that kernel serves:
+    - `fcntl` with F_DUPFD_CLOEXEC, F_GETFL, and F_SETFD with FD_CLOEXEC (that kernel serves F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL, F_SETFL and F_GETPIPE_SZ, and refuses any other command by name);
+    - one `getrandom` of 8 bytes with GRND_NONBLOCK;
+    - one `prlimit64` that only reads RLIMIT_STACK.
+
+    `getrandom` without GRND_INSECURE takes the kernel's strict path, which needs RDRAND in the guest's processor.
 - **Item 2, the reference.** On Linux the guest step's recipe gives a census with sha256 `be52fe2791440c0ffdaac9f9067a9faf33e4d5119c159c4b4e729e5795335281`.
   - A second build of the fixture, in another home, compares equal to it.
   - The fixture carried by GNU tar into a third home passes moment 2, with every plant red by its own lines and the last compare ok.
