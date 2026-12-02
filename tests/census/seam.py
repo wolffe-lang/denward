@@ -16,12 +16,12 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 
-OBSERVE = '''fn observe(w: tree.Walker) -> fs.Info ! tree.Errors {
-    tree.look(w)?
+OBSERVE = '''fn observe(mut w: tree.Walker) -> fs.Info ! tree.Errors {
+    tree.look(mut w)?
 }
 '''
-OBSERVE_SEAM = '''fn observe(w: tree.Walker) -> fs.Info ! tree.Errors {
-    var info = tree.look(w)?
+OBSERVE_SEAM = '''fn observe(mut w: tree.Walker) -> fs.Info ! tree.Errors {
+    var info = tree.look(mut w)?
     let seam = env_get("DENWARD_SEAM") else ""
     if seam == "unanswered" && info.kind == 0 && fs.answered(info, 6) { info.have = info.have - 64 }
     info
