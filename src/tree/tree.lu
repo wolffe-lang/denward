@@ -1,0 +1,551 @@
+//! A descriptor-relative, no-follow walk in census path order, and the census string encoding.
+//!
+//! The walk holds one directory handle per level of the current path and one sorted listing per held
+//! directory, all in byte and integer buffers that are truncated when a directory is left, so what it
+//! keeps is bounded by the current path, not by the tree. It goes down only by opening one name inside
+//! a held directory with a link refused, and asks each entry's record without following it.
+
+use std.fs
+use std.x.crypto.sha2
+
+/// Walk outcomes, each with the path at fault in `fault`.
+pub error Errors = {
+    walk_gone,
+    walk_invalid,
+    walk_denied,
+    walk_io,
+    walk_name_utf8,
+    walk_path_unsupported,
+    walk_directory_budget,
+}
+
+/// census-v1's ceiling on one directory's listing.
+pub fn directory_limit() -> int { 300000 }
+
+/// The walk's state. Keys are entry names, plus a second, descending key `name/` for each
+/// directory, so that sorting one directory's keys by bytes yields full-path order across levels.
+pub struct Walker {
+    strict: bool,
+    root: str,
+    info: fs.Info,
+    started: bool,
+    dirs: List[fs.File],
+    names: List[byte],
+    key_at: List[int],
+    key_len: List[int],
+    key_kind: List[int],
+    key_descend: List[bool],
+    key_blocked: List[bool],
+    key_pair: List[int],
+    order: List[int],
+    frame_lo: List[int],
+    frame_at: List[int],
+    frame_path: List[int],
+    path: List[byte],
+    current: int,
+    fault: List[byte],
+    scratch: List[int],
+}
+
+/// Hold `root` as a directory, a final link refused. Nothing is listed until the first `next`.
+/// `strict` refuses names a census cannot carry; a lenient walk lists them for comparison.
+pub fn open(root: str, strict: bool) -> Walker ! Errors {
+    var d = fs.open_dir(root) else |e| match e {
+        not_found => { return walk_gone },
+        denied => { return walk_denied },
+        invalid => { return walk_invalid },
+        io => { return walk_io },
+    }
+    let info = fs.fstat_record(mut d) else |_| { return walk_io }
+    var w = Walker {
+        strict: strict,
+        root: root,
+        info: info,
+        started: false,
+        dirs: List[fs.File](),
+        names: List[byte](),
+        key_at: List[int](),
+        key_len: List[int](),
+        key_kind: List[int](),
+        key_descend: List[bool](),
+        key_blocked: List[bool](),
+        key_pair: List[int](),
+        order: List[int](),
+        frame_lo: List[int](),
+        frame_at: List[int](),
+        frame_path: List[int](),
+        path: List[byte](),
+        current: 0 - 1,
+        fault: List[byte](),
+        scratch: List[int](),
+    }
+    (mut w.dirs).push(d)
+    w
+}
+
+/// The root directory's own record, from its held handle.
+pub fn root_info(w: Walker) -> fs.Info { copy w.info }
+
+/// Close every held directory.
+pub fn close(take w: Walker) {
+    var v = w
+    while v.dirs.len > 0 {
+        let d = (mut v.dirs).pop() else |_| { return }
+        fs.close(take d) else |_| {}
+    }
+}
+
+fn set_fault(mut w: Walker, name: List[byte]) {
+    (mut w.fault).reset()
+    for b in w.path { (mut w.fault).push(b) }
+    if name.len > 0 {
+        if w.path.len > 0 { (mut w.fault).push(47 as byte) }
+        for b in name { (mut w.fault).push(b) }
+    }
+}
+
+/// The path at fault for the last error, in the census string encoding's text.
+pub fn fault(w: Walker) -> str { lossy(w.fault) }
+
+fn lossy(b: List[byte]) -> str {
+    let s = str_from_utf8(b) else |_| {
+        var out = List[byte]()
+        for c in b {
+            if c < 128 as byte {
+                (mut out).push(c)
+            } else {
+                (mut out).push(239 as byte)
+                (mut out).push(191 as byte)
+                (mut out).push(189 as byte)
+            }
+        }
+        return str_from_utf8(out) else ""
+    }
+    s
+}
+
+// 0 for a name a census can carry, 1 for one that is not UTF-8, 2 for one outside census-v1's path rules.
+fn name_rule(name: List[byte]) -> int {
+    let _valid = str_from_utf8(name) else |_| { return 1 }
+    if name.len > 255 { return 2 }
+    for i in 0..name.len {
+        let v = name[i] as int
+        if v < 32 || v == 127 || v == 92 { return 2 }
+        if v == 194 && i + 1 < name.len && name[i + 1] as int >= 128 && name[i + 1] as int <= 159 {
+            return 2
+        }
+    }
+    0
+}
+
+fn key_byte(w: Walker, k: int, i: int) -> int {
+    if i == w.key_len[k] { return 47 }
+    w.names[w.key_at[k] + i] as int
+}
+
+fn key_size(w: Walker, k: int) -> int {
+    if w.key_descend[k] { return w.key_len[k] + 1 }
+    w.key_len[k]
+}
+
+fn key_order(w: Walker, a: int, b: int) -> int {
+    let la = key_size(w, a)
+    let lb = key_size(w, b)
+    var i = 0
+    while i < la && i < lb {
+        let x = key_byte(w, a, i)
+        let y = key_byte(w, b, i)
+        if x != y { return x - y }
+        i += 1
+    }
+    la - lb
+}
+
+// Bottom-up merge sort of order[lo..hi] by key bytes, through one reused scratch buffer.
+fn sort_keys(mut w: Walker, lo: int, hi: int) {
+    let n = hi - lo
+    var width = 1
+    while width < n {
+        (mut w.scratch).reset()
+        var i = lo
+        while i < hi {
+            var mid = i + width
+            if mid > hi { mid = hi }
+            var end = mid + width
+            if end > hi { end = hi }
+            var a = i
+            var b = mid
+            while a < mid || b < end {
+                var left = b >= end
+                if !left && a < mid { left = key_order(w, w.order[a], w.order[b]) <= 0 }
+                if left {
+                    let v = w.order[a]
+                    (mut w.scratch).push(v)
+                    a += 1
+                } else {
+                    let v = w.order[b]
+                    (mut w.scratch).push(v)
+                    b += 1
+                }
+            }
+            i = end
+        }
+        for j in 0..n {
+            let v = w.scratch[j]
+            w.order[lo + j] = v
+        }
+        width = width * 2
+    }
+}
+
+fn push_key(mut w: Walker, at: int, len: int, kind: int, descend: bool) {
+    (mut w.key_at).push(at)
+    (mut w.key_len).push(len)
+    (mut w.key_kind).push(kind)
+    (mut w.key_descend).push(descend)
+    (mut w.key_blocked).push(false)
+    (mut w.key_pair).push(0 - 1)
+    let index = w.key_at.len - 1
+    (mut w.order).push(index)
+}
+
+// List the held directory `d` and push it as the top frame, its keys sorted.
+fn enter(mut w: Walker, take d: fs.File, path_before: int) -> () ! Errors {
+    var dir = d
+    let lo = w.key_at.len
+    region listing {
+        let es = fs.entries_at(mut dir) else |e| match e {
+            not_found => { set_fault(mut w, List[byte]()); return walk_gone },
+            denied => { set_fault(mut w, List[byte]()); return walk_denied },
+            invalid => { set_fault(mut w, List[byte]()); return walk_invalid },
+            io => { set_fault(mut w, List[byte]()); return walk_io },
+            unsupported => { set_fault(mut w, List[byte]()); return walk_io },
+        }
+        if es.len > directory_limit() {
+            set_fault(mut w, List[byte]())
+            return walk_directory_budget
+        }
+        for e in es {
+            var kind = e.kind
+            let rule = name_rule(e.name)
+            var full = w.path.len + e.name.len
+            if w.path.len > 0 { full += 1 }
+            if w.strict {
+                if rule == 1 {
+                    set_fault(mut w, List[byte]())
+                    return walk_name_utf8
+                }
+                if rule == 2 || full > 4096 {
+                    set_fault(mut w, e.name)
+                    return walk_path_unsupported
+                }
+            } else if rule == 1 {
+                kind = 0 - 1
+            }
+            let at = w.names.len
+            for b in e.name { (mut w.names).push(b) }
+            push_key(mut w, at, e.name.len, kind, false)
+            if kind == 1 {
+                let emit = w.key_at.len - 1
+                push_key(mut w, at, e.name.len, kind, true)
+                let pair = w.key_at.len - 1
+                w.key_pair[emit] = pair
+            }
+        }
+    }
+    let hi = w.key_at.len
+    sort_keys(mut w, lo, hi)
+    (mut w.dirs).push(dir)
+    (mut w.frame_lo).push(lo)
+    (mut w.frame_at).push(lo)
+    (mut w.frame_path).push(path_before)
+}
+
+fn truncate_bytes(mut xs: List[byte], n: int) {
+    while xs.len > n {
+        let gone = (mut xs).pop() else |_| { return }
+    }
+}
+
+fn truncate_ints(mut xs: List[int], n: int) {
+    while xs.len > n {
+        let gone = (mut xs).pop() else |_| { return }
+    }
+}
+
+fn truncate_bools(mut xs: List[bool], n: int) {
+    while xs.len > n {
+        let gone = (mut xs).pop() else |_| { return }
+    }
+}
+
+// Leave the top directory: close it and drop its keys, its names and its path component.
+fn leave(mut w: Walker) {
+    let f = w.frame_lo.len - 1
+    let lo = w.frame_lo[f]
+    let back = w.frame_path[f]
+    if lo < w.key_at.len {
+        let names = w.key_at[lo]
+        truncate_bytes(mut w.names, names)
+    }
+    truncate_ints(mut w.key_at, lo)
+    truncate_ints(mut w.key_len, lo)
+    truncate_ints(mut w.key_kind, lo)
+    truncate_bools(mut w.key_descend, lo)
+    truncate_bools(mut w.key_blocked, lo)
+    truncate_ints(mut w.key_pair, lo)
+    truncate_ints(mut w.order, lo)
+    truncate_bytes(mut w.path, back)
+    truncate_ints(mut w.frame_lo, f)
+    truncate_ints(mut w.frame_at, f)
+    truncate_ints(mut w.frame_path, f)
+    let d = (mut w.dirs).pop() else |_| { return }
+    fs.close(take d) else |_| {}
+}
+
+fn key_name(w: Walker, k: int) -> List[byte] { w.names[w.key_at[k]..w.key_at[k] + w.key_len[k]] }
+
+/// Advance to the next entry in census path order; false when the walk is done. A directory is
+/// descended into when its turn comes, unless `block` was called while it was the current entry.
+pub fn next(mut w: Walker) -> bool ! Errors {
+    if !w.started {
+        w.started = true
+        let d = (mut w.dirs).pop() else |_| { return walk_io }
+        enter(mut w, take d, 0)?
+    }
+    while w.frame_lo.len > 0 {
+        let f = w.frame_lo.len - 1
+        let at = w.frame_at[f]
+        if at >= w.key_at.len {
+            if f == 0 {
+                truncate_ints(mut w.frame_lo, 0)
+                return false
+            }
+            leave(mut w)
+        } else {
+            w.frame_at[f] = at + 1
+            let k = w.order[at]
+            if !w.key_descend[k] {
+                w.current = k
+                return true
+            }
+            if !w.key_blocked[k] {
+                let name = key_name(w, k)
+                let text = str_from_utf8(name) else |_| { return walk_io }
+                var d = fs.open_dir_at(w.dirs[f], text) else |e| match e {
+                    not_found => { set_fault(mut w, name); return walk_gone },
+                    denied => { set_fault(mut w, name); return walk_denied },
+                    invalid => { set_fault(mut w, name); return walk_invalid },
+                    io => { set_fault(mut w, name); return walk_io },
+                    unsupported => { set_fault(mut w, name); return walk_io },
+                }
+                let before = w.path.len
+                if w.path.len > 0 { (mut w.path).push(47 as byte) }
+                for b in name { (mut w.path).push(b) }
+                enter(mut w, take d, before)?
+            }
+        }
+    }
+    false
+}
+
+/// The current entry's listed kind: `Info`'s codes, never followed; -1 for a name that is not UTF-8
+/// in a lenient walk.
+pub fn kind(w: Walker) -> int { w.key_kind[w.current] }
+
+/// Do not descend into the current entry when its turn comes.
+pub fn block(mut w: Walker) {
+    let pair = w.key_pair[w.current]
+    if pair >= 0 { w.key_blocked[pair] = true }
+}
+
+/// The current entry's path bytes, relative to the root.
+pub fn entry_bytes(w: Walker) -> List[byte] {
+    var out = List[byte]()
+    for b in w.path { (mut out).push(b) }
+    if w.path.len > 0 { (mut out).push(47 as byte) }
+    let k = w.current
+    for i in w.key_at[k]..w.key_at[k] + w.key_len[k] { (mut out).push(w.names[i]) }
+    out
+}
+
+/// The current entry's path, relative to the root; a byte that is not UTF-8 reads as U+FFFD.
+pub fn entry_path(w: Walker) -> str { lossy(entry_bytes(w)) }
+
+/// The current entry's path ordered against `p` by unsigned bytes: negative, zero or positive.
+pub fn order_with(w: Walker, p: str) -> int {
+    let k = w.current
+    var total = w.path.len + w.key_len[k]
+    if w.path.len > 0 { total += 1 }
+    var i = 0
+    while i < total && i < p.len {
+        var x = 0
+        if i < w.path.len {
+            x = w.path[i] as int
+        } else if w.path.len > 0 && i == w.path.len {
+            x = 47
+        } else if w.path.len > 0 {
+            x = w.names[w.key_at[k] + i - w.path.len - 1] as int
+        } else {
+            x = w.names[w.key_at[k] + i] as int
+        }
+        let y = p.bytes()[i] as int
+        if x != y { return x - y }
+        i += 1
+    }
+    total - p.len
+}
+
+fn name_text(mut w: Walker) -> str ! Errors {
+    let name = key_name(w, w.current)
+    let text = str_from_utf8(name) else |_| {
+        set_fault(mut w, name)
+        return walk_io
+    }
+    text
+}
+
+/// The current entry's own record, a link not followed: `lstat` inside its held directory.
+pub fn look(mut w: Walker) -> fs.Info ! Errors {
+    let text = name_text(mut w)?
+    let name = key_name(w, w.current)
+    let top = w.dirs.len - 1
+    fs.lstat_at(w.dirs[top], text) else |e| match e {
+        not_found => { set_fault(mut w, name); return walk_gone },
+        denied => { set_fault(mut w, name); return walk_denied },
+        invalid => { set_fault(mut w, name); return walk_invalid },
+        io => { set_fault(mut w, name); return walk_io },
+        unsupported => { set_fault(mut w, name); return walk_io },
+    }
+}
+
+/// The current entry opened for reading inside its held directory, a final link refused, without
+/// waiting on a fifo.
+pub fn open_file(mut w: Walker) -> fs.File ! Errors {
+    let text = name_text(mut w)?
+    let name = key_name(w, w.current)
+    let top = w.dirs.len - 1
+    fs.open_at(w.dirs[top], text, 5 + fs.NOFOLLOW, 0) else |e| match e {
+        not_found => { set_fault(mut w, name); return walk_gone },
+        denied => { set_fault(mut w, name); return walk_denied },
+        invalid => { set_fault(mut w, name); return walk_invalid },
+        exists => { set_fault(mut w, name); return walk_io },
+        io => { set_fault(mut w, name); return walk_io },
+        unsupported => { set_fault(mut w, name); return walk_io },
+    }
+}
+
+/// The current entry's link text, byte for byte. This standard library has no `readlinkat`, so the
+/// text is read by the composed path; a caller asks the record again after it.
+pub fn link_text(mut w: Walker) -> List[byte] ! Errors {
+    let rel = entry_path(w)
+    let name = key_name(w, w.current)
+    var full = w.root + "/" + rel
+    if w.root.ends_with("/") { full = w.root + rel }
+    fs.read_link(full) else |e| match e {
+        not_found => { set_fault(mut w, name); return walk_gone },
+        denied => { set_fault(mut w, name); return walk_denied },
+        invalid => { set_fault(mut w, name); return walk_invalid },
+        io => { set_fault(mut w, name); return walk_io },
+    }
+}
+
+/// A buffered standard-output writer. Bytes are written only as whole UTF-8 text through
+/// `print_raw`, at most once per 64 KiB, so no file is ever opened for writing.
+pub struct Out {
+    buf: List[byte],
+    written: int,
+}
+
+/// An empty writer.
+pub fn out() -> Out { Out { buf: List[byte](), written: 0 } }
+
+/// Write the buffer and add its bytes to `digest`.
+pub fn flush(mut o: Out, mut digest: sha2.Sha256) -> () ! {output} {
+    if o.buf.len == 0 { return }
+    region chunk {
+        let text = str_from_utf8(o.buf) else |_| { return output }
+        print_raw(text)
+    }
+    sha2.update256(mut digest, o.buf)
+    o.written += o.buf.len
+    (mut o.buf).reset()
+}
+
+/// Write the buffer without a digest.
+pub fn flush_text(mut o: Out) -> () ! {output} {
+    if o.buf.len == 0 { return }
+    region chunk {
+        let text = str_from_utf8(o.buf) else |_| { return output }
+        print_raw(text)
+    }
+    o.written += o.buf.len
+    (mut o.buf).reset()
+}
+
+/// `flush_text` once the buffer holds 64 KiB; call it only at a line's end.
+pub fn settle_text(mut o: Out) -> () ! {output} {
+    if o.buf.len >= 65536 { flush_text(mut o)? }
+}
+
+/// Flush once the buffer holds 64 KiB; call it only at a line's end.
+pub fn settle(mut o: Out, mut digest: sha2.Sha256) -> () ! {output} {
+    if o.buf.len >= 65536 { flush(mut o, mut digest)? }
+}
+
+/// Append `s`'s bytes as they are; the caller has already encoded them.
+pub fn put(mut o: Out, s: str) {
+    for b in s.bytes() { (mut o.buf).push(b) }
+}
+
+/// `s` in the census string encoding, quotes included.
+pub fn put_quoted(mut o: Out, s: str) { quote_into(mut o.buf, s.bytes()) }
+
+/// `b` in the census string encoding, quotes included: `"` and `\` escaped, the five short control
+/// escapes, every other control below U+0020 as `\u00` and two lowercase hexadecimal digits.
+pub fn quote_into(mut out: List[byte], b: List[byte]) {
+    (mut out).push(34 as byte)
+    for c in b {
+        let v = c as int
+        if v == 34 || v == 92 {
+            (mut out).push(92 as byte)
+            (mut out).push(c)
+        } else if v == 8 {
+            push_escape(mut out, 98)
+        } else if v == 12 {
+            push_escape(mut out, 102)
+        } else if v == 10 {
+            push_escape(mut out, 110)
+        } else if v == 13 {
+            push_escape(mut out, 114)
+        } else if v == 9 {
+            push_escape(mut out, 116)
+        } else if v < 32 {
+            push_escape(mut out, 117)
+            (mut out).push(48 as byte)
+            (mut out).push(48 as byte)
+            (mut out).push(hex_digit(v / 16))
+            (mut out).push(hex_digit(v % 16))
+        } else {
+            (mut out).push(c)
+        }
+    }
+    (mut out).push(34 as byte)
+}
+
+fn push_escape(mut out: List[byte], letter: int) {
+    (mut out).push(92 as byte)
+    (mut out).push(letter as byte)
+}
+
+fn hex_digit(v: int) -> byte {
+    if v < 10 { return (48 + v) as byte }
+    (87 + v) as byte
+}
+
+/// `s` quoted in the census string encoding, as text for a diagnostic line.
+pub fn quoted(s: str) -> str {
+    var b = List[byte]()
+    quote_into(mut b, s.bytes())
+    str_from_utf8(b) else ""
+}
