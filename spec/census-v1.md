@@ -56,10 +56,20 @@ Standard output receives the census and nothing else. On success, standard error
 
 The walk is descriptor-relative and never follows a link. The root is opened as a directory with a final link refused. The walk goes down only by opening one name at a time inside a directory it holds, with a link refused, and asks for each entry's record without following it. A regular file is opened inside its held directory with a final link refused and read through one bounded buffer. A symbolic link's text is read by the composed path, because this standard library has no `readlinkat`, and the link's record is asked again after the read. Reading moves access times; the census records each entry's times before it reads that entry.
 
-The census keeps the directories on the current path, one listing each, and the hard-link groups. It does not keep the list of every path. Two ceilings bound it:
+The census keeps the directories on the current path, one listing each, and the hard-link groups. It does not keep the list of every path. Four ceilings bound it, and compare's walk and census reader keep the same ones:
 
-- `directory_budget`: one directory listing more than 300000 entries is refused after it is listed.
-- `census_budget`: more than 300000 hard-link groups are refused.
+- `directory_budget`: one directory listing more than 65536 entries, or the directories on the current path listing more than 131072 entries together, is refused after the listing that passes it.
+- `census_budget`: more than 65536 hard-link groups, or first paths of the groups longer than 8388608 bytes together, are refused. compare's reader refuses the same census as `manifest_budget`.
+
+### Ceilings
+
+The ceilings come from the census's measured peak resident size on Linux x86-64, release build, under a 256 MiB address-space cap, each point measured from a fresh small parent whose own size is recorded as the floor. The target is a peak under 128 MiB at every ceiling, alone. The floor plus the measured growth at every ceiling, added together, must also stay under the 256 MiB cap; that sum is an estimate from the measured points, not a measurement of one tree that reaches every ceiling at once.
+
+- One directory of 100-byte names measured 13.0 MiB (the floor) at 0 entries, 14.6 MiB at 10,000 and 93.5 MiB at 100,000, about 845 bytes per entry. At 300,000 it reached 212.7 MiB and aborted (signal 6) under the cap, the shape of an allocation refused at the address-space limit: past the memory it can have, the program does not refuse, it ends. 65,536 entries is about two-thirds of the largest directory measured under 128 MiB.
+- 300,000 link groups measured 182.8 MiB.
+- `tests/census/memory.py` holds every ceiling: one directory at 65,536 entries with 100-byte and with 255-byte names, two directories on one path at 131,072 entries together, 65,536 groups, and groups whose first paths fill the 8 MiB. It fails above 128 MiB, and it requires one past each ceiling to be refused by name. compare is measured on the same trees.
+
+A census that passes a ceiling refuses by name and writes nothing more; its partial output has no `end`.
 
 A refusal prints `denward: refused: <name>`, followed by ` path="<path>"` when one entry is at fault, on standard error, and exits 1. Standard output may then hold a census without `end`, which every reader rejects. The names:
 
@@ -95,6 +105,6 @@ It then opens the target as a directory with a final link refused, and reads the
 
 Standard output receives one `MISMATCH <reason> "<path>"` line per finding and the `NOTE` lines, in path order, except that a leader's `link_joined`, which needs the whole census, comes after the last record; then either `COMPARE ok entries=<n> precision=ns|s` with exit 0 or `COMPARE failed mismatches=<n>` with exit 1. A path is written in the census string encoding.
 
-Refusals print `denward: refused: <name>` on standard error and exit 1: `census_digest` (also when the census changes between the two reads), `census_io` (the census file cannot be read), the census reader's names `manifest_syntax`, `manifest_duplicate_key`, `manifest_schema`, `manifest_budget`, `manifest_order`, `manifest_relation`, `manifest_path`, `manifest_truncated` and `manifest_io`, `target_not_found`, `target_not_directory`, `target_denied`, `target_io`, `target_changed` (an entry changed or vanished while it was read), `directory_budget`, and `output_io`. The reader's `manifest_budget` also covers a census with more link groups than `census_budget` allows.
+Refusals print `denward: refused: <name>` on standard error and exit 1: `census_digest` (also when the census changes between the two reads), `census_io` (the census file cannot be read), the census reader's names `manifest_syntax`, `manifest_duplicate_key`, `manifest_schema`, `manifest_budget`, `manifest_order`, `manifest_relation`, `manifest_path`, `manifest_truncated` and `manifest_io`, `target_not_found`, `target_not_directory`, `target_denied`, `target_io`, `target_changed` (an entry changed or vanished while it was read), `directory_budget`, and `output_io`. The reader's `manifest_budget` also covers a census with more link groups, or longer first paths, than `census_budget` allows.
 
 Compare never opens the target for writing and never follows a link in it. The only change it makes is the access times its own reads move.
