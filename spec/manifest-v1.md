@@ -34,6 +34,8 @@ These details settle previously unspecified v1 interpretations before the first 
 - Sparse regular files have no direct object and may have zero extents, including all-hole files. Nonsparse regular files have zero extents. Every regular file has empty target. Consecutive extents have positive length and may be adjacent, never overlap. All object and file ids/paths are strictly sorted: even identical duplicate object records reject.
 - `end.logical_bytes` sums length once per regular, hardlink and symlink pathname, including holes and equal-content names; directories/deletions contribute zero. `stored_object_bytes` sums each unique declared object's length once, including objects consumed by restricted controls. Neither total is allocated filesystem usage. An object declaration is not a consuming reference; orphan-object rejection requires the independently validated control references as well as file/extent references.
 
+The census profile (census-v1) shares this lexical grammar and the file-record keys. Its `census` header and its `end` keys are not manifest records, and this reader rejects them.
+
 This manifest does not embed its enclosing archive's digest. The complete stored-file receipt is detached; see stream-v1 and stores-v1.
 
 An internal reader validates this manifest's encoding and manifest-only relations at explicit test limits; no writer or complete logical-content verifier is implemented. Frozen schema vectors and an independent mutation checker precede actual backup emission. Any schema change after a released v1 fixture requires explicit compatibility handling, not rewriting the fixture.
