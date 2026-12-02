@@ -1,0 +1,604 @@
+//! `denward census`: a read-only, no-follow walk written as census-v1 on standard output.
+//!
+//! Nothing here opens a file for writing. Standard output receives the census through the walker's
+//! buffered writer; standard error receives sparse candidates, the summary line or one refusal.
+
+use manifest
+use std.fs
+use std.x.crypto.sha2
+use tree
+
+error Refused = {
+    source_not_found,
+    source_not_directory,
+    source_denied,
+    source_io,
+    source_name_utf8,
+    source_path_unsupported,
+    source_link_utf8,
+    unsupported_fifo,
+    unsupported_socket,
+    unsupported_device,
+    unsupported_type,
+    metadata_capability_unavailable,
+    source_changed,
+    hardlink_outside_selection,
+    directory_budget,
+    census_budget,
+    output_io,
+}
+
+/// What one census keeps between entries: its output, the exclusions, the link groups in an
+/// open-addressed table keyed by device and inode, and the path at fault.
+struct State {
+    o: tree.Out,
+    excludes: List[str],
+    fault: List[byte],
+    faulted: bool,
+    root_have: int,
+    files: int,
+    logical: int,
+    sparse: int,
+    table: List[int],
+    g_dev: List[int],
+    g_ino: List[int],
+    g_nlink: List[int],
+    g_count: List[int],
+    g_leader: List[bool],
+    g_path: List[byte],
+    g_path_at: List[int],
+    g_path_len: List[int],
+    g_words: List[int],
+    g_digest: List[byte],
+}
+
+/// One record's metadata words, in manifest-v1's order.
+struct Meta {
+    length: int,
+    mode: int,
+    uid: int,
+    gid: int,
+    at_s: int,
+    at_ns: int,
+    mt_s: int,
+    mt_ns: int,
+    ct_s: int,
+    ct_ns: int,
+    birth: bool,
+    bt_s: int,
+    bt_ns: int,
+}
+
+// The two metadata reads a test copy replaces (tests/census/seam.py).
+fn observe(mut w: tree.Walker) -> fs.Info ! tree.Errors {
+    tree.look(mut w)?
+}
+
+fn held(mut f: fs.File) -> fs.Info ! {io} {
+    fs.fstat_record(mut f)?
+}
+
+fn stride() -> int { 13 }
+
+fn meta_of(info: fs.Info, length: int) -> Meta {
+    let birth = fs.answered(info, 18)
+    var bt_s = 0
+    var bt_ns = 0
+    if birth {
+        bt_s = info.btime_s
+        bt_ns = info.btime_ns
+    }
+    Meta {
+        length: length,
+        mode: info.mode,
+        uid: info.uid,
+        gid: info.gid,
+        at_s: info.atime_s,
+        at_ns: info.atime_ns,
+        mt_s: info.mtime_s,
+        mt_ns: info.mtime_ns,
+        ct_s: info.ctime_s,
+        ct_ns: info.ctime_ns,
+        birth: birth,
+        bt_s: bt_s,
+        bt_ns: bt_ns,
+    }
+}
+
+// Kind, size, mode, nlink, uid, gid, blocks, dev, ino, and the seconds of atime, mtime and ctime.
+fn required(info: fs.Info) -> bool {
+    for bit in [0, 1, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16] {
+        if !fs.answered(info, bit) { return false }
+    }
+    true
+}
+
+fn time_words(have: int) -> int { have / 4096 % 64 }
+
+fn at_walk(mut st: State, w: tree.Walker) {
+    (mut st.fault).reset()
+    for b in tree.fault(w).bytes() { (mut st.fault).push(b) }
+    st.faulted = true
+}
+
+fn at_entry(mut st: State, w: tree.Walker) {
+    (mut st.fault).reset()
+    for b in tree.entry_bytes(w) { (mut st.fault).push(b) }
+    st.faulted = true
+}
+
+fn at_path(mut st: State, p: List[byte]) {
+    (mut st.fault).reset()
+    for b in p { (mut st.fault).push(b) }
+    st.faulted = true
+}
+
+fn advance(mut st: State, mut w: tree.Walker) -> bool ! Refused {
+    tree.next(mut w) else |e| match e {
+        walk_gone => { at_walk(mut st, w); return source_changed },
+        walk_invalid => { at_walk(mut st, w); return source_changed },
+        walk_denied => { at_walk(mut st, w); return source_denied },
+        walk_io => { at_walk(mut st, w); return source_io },
+        walk_name_utf8 => { at_walk(mut st, w); return source_name_utf8 },
+        walk_path_unsupported => { at_walk(mut st, w); return source_path_unsupported },
+        walk_directory_budget => { at_walk(mut st, w); return directory_budget },
+    }
+}
+
+fn record_of(mut st: State, mut w: tree.Walker) -> fs.Info ! Refused {
+    observe(mut w) else |e| match e {
+        walk_denied => { at_walk(mut st, w); return source_denied },
+        walk_io => { at_walk(mut st, w); return source_io },
+        walk_gone => { at_walk(mut st, w); return source_changed },
+        walk_invalid => { at_walk(mut st, w); return source_changed },
+        walk_name_utf8 => { at_walk(mut st, w); return source_name_utf8 },
+        walk_path_unsupported => { at_walk(mut st, w); return source_path_unsupported },
+        walk_directory_budget => { at_walk(mut st, w); return directory_budget },
+    }
+}
+
+fn opened(mut st: State, mut w: tree.Walker) -> fs.File ! Refused {
+    tree.open_file(mut w) else |e| match e {
+        walk_denied => { at_walk(mut st, w); return source_denied },
+        walk_io => { at_walk(mut st, w); return source_io },
+        walk_gone => { at_walk(mut st, w); return source_changed },
+        walk_invalid => { at_walk(mut st, w); return source_changed },
+        walk_name_utf8 => { at_walk(mut st, w); return source_name_utf8 },
+        walk_path_unsupported => { at_walk(mut st, w); return source_path_unsupported },
+        walk_directory_budget => { at_walk(mut st, w); return directory_budget },
+    }
+}
+
+fn text_of(mut st: State, mut w: tree.Walker) -> List[byte] ! Refused {
+    tree.link_text(mut w) else |e| match e {
+        walk_denied => { at_walk(mut st, w); return source_denied },
+        walk_io => { at_walk(mut st, w); return source_io },
+        walk_gone => { at_walk(mut st, w); return source_changed },
+        walk_invalid => { at_walk(mut st, w); return source_changed },
+        walk_name_utf8 => { at_walk(mut st, w); return source_name_utf8 },
+        walk_path_unsupported => { at_walk(mut st, w); return source_path_unsupported },
+        walk_directory_budget => { at_walk(mut st, w); return directory_budget },
+    }
+}
+
+fn add(mut st: State, length: int) -> () ! Refused {
+    if length > 9223372036854775807 - st.logical { return census_budget }
+    st.logical += length
+    st.files += 1
+}
+
+fn emit(
+    mut o: tree.Out,
+    p: str,
+    kind: str,
+    m: Meta,
+    digest: str,
+    object: str,
+    group: str,
+    target: List[byte],
+) {
+    tree.put(mut o, "{{\"record\":\"file\",\"path\":")
+    tree.put_quoted(mut o, p)
+    tree.put(mut o, ",\"type\":\"{kind}\",\"mode\":{m.mode},\"uid\":{m.uid},\"gid\":{m.gid}")
+    tree.put(mut o, ",\"user\":\"\",\"group\":\"\",\"length\":{m.length},\"sha256\":\"{digest}\"")
+    tree.put(mut o, ",\"object\":\"{object}\",\"link_group\":")
+    tree.put_quoted(mut o, group)
+    tree.put(mut o, ",\"target\":")
+    tree.quote_into(mut o.buf, target)
+    tree.put(mut o, ",\"atime_sec\":{m.at_s},\"atime_nsec\":{m.at_ns}")
+    tree.put(mut o, ",\"mtime_sec\":{m.mt_s},\"mtime_nsec\":{m.mt_ns}")
+    tree.put(mut o, ",\"ctime_sec\":{m.ct_s},\"ctime_nsec\":{m.ct_ns}")
+    tree.put(
+        mut o,
+        ",\"birthtime_present\":{m.birth},\"birthtime_sec\":{m.bt_s},\"birthtime_nsec\":{m.bt_ns}",
+    )
+    tree.put(mut o, ",\"sparse\":false,\"extent_count\":0}}\n")
+}
+
+fn table_slot(dev: int, ino: int, size: int) -> int {
+    var h = ino % size
+    if h < 0 { h += size }
+    var d = dev % size
+    if d < 0 { d += size }
+    (h + d * 31 % size) % size
+}
+
+fn find_group(st: State, dev: int, ino: int) -> int {
+    let size = st.table.len
+    if size == 0 { return 0 - 1 }
+    var i = table_slot(dev, ino, size)
+    var probes = 0
+    while probes < size {
+        let g = st.table[i]
+        if g < 0 { return 0 - 1 }
+        if st.g_dev[g] == dev && st.g_ino[g] == ino { return g }
+        i = (i + 1) % size
+        probes += 1
+    }
+    0 - 1
+}
+
+fn place(mut st: State, g: int) {
+    let size = st.table.len
+    var i = table_slot(st.g_dev[g], st.g_ino[g], size)
+    while st.table[i] >= 0 { i = (i + 1) % size }
+    st.table[i] = g
+}
+
+fn rebuild(mut st: State) {
+    var size = st.table.len * 2
+    if size < 1024 { size = 1024 }
+    (mut st.table).reset()
+    for i in 0..size { (mut st.table).push(0 - 1) }
+    for g in 0..st.g_dev.len { place(mut st, g) }
+}
+
+fn add_group(mut st: State, info: fs.Info) -> int ! Refused {
+    if st.g_dev.len >= manifest.census_groups() { return census_budget }
+    let g = st.g_dev.len
+    (mut st.g_dev).push(info.dev)
+    (mut st.g_ino).push(info.ino)
+    (mut st.g_nlink).push(info.nlink)
+    (mut st.g_count).push(0)
+    (mut st.g_leader).push(false)
+    (mut st.g_path_at).push(0 - 1)
+    (mut st.g_path_len).push(0)
+    for i in 0..stride() { (mut st.g_words).push(0) }
+    for i in 0..64 { (mut st.g_digest).push(48 as byte) }
+    if (g + 1) * 2 > st.table.len {
+        rebuild(mut st)
+    } else {
+        place(mut st, g)
+    }
+    g
+}
+
+fn make_leader(mut st: State, g: int, p: str, m: Meta, digest: str) {
+    st.g_leader[g] = true
+    st.g_path_at[g] = st.g_path.len
+    st.g_path_len[g] = p.len
+    for b in p.bytes() { (mut st.g_path).push(b) }
+    let base = g * stride()
+    let words = [
+        m.length,
+        m.mode,
+        m.uid,
+        m.gid,
+        m.at_s,
+        m.at_ns,
+        m.mt_s,
+        m.mt_ns,
+        m.ct_s,
+        m.ct_ns,
+        if m.birth then 1 else 0,
+        m.bt_s,
+        m.bt_ns,
+    ]
+    for i in 0..stride() { st.g_words[base + i] = words[i] }
+    for i in 0..64 { st.g_digest[g * 64 + i] = digest.bytes()[i] }
+}
+
+fn group_path(st: State, g: int) -> str {
+    let lo = st.g_path_at[g]
+    str_from_utf8(st.g_path[lo..lo + st.g_path_len[g]]) else ""
+}
+
+fn group_digest(st: State, g: int) -> str {
+    str_from_utf8(st.g_digest[g * 64..g * 64 + 64]) else ""
+}
+
+fn group_meta(st: State, g: int) -> Meta {
+    let b = g * stride()
+    let x = st.g_words
+    Meta {
+        length: x[b],
+        mode: x[b + 1],
+        uid: x[b + 2],
+        gid: x[b + 3],
+        at_s: x[b + 4],
+        at_ns: x[b + 5],
+        mt_s: x[b + 6],
+        mt_ns: x[b + 7],
+        ct_s: x[b + 8],
+        ct_ns: x[b + 9],
+        birth: x[b + 10] == 1,
+        bt_s: x[b + 11],
+        bt_ns: x[b + 12],
+    }
+}
+
+// An alias must be the leader's inode, unchanged: length, mode, owner, group, mtime and ctime.
+fn alias_moved(st: State, g: int, info: fs.Info) -> bool {
+    let m = group_meta(st, g)
+    m.length != info.size ||
+        m.mode != info.mode ||
+        m.uid != info.uid ||
+        m.gid != info.gid ||
+        m.mt_s != info.mtime_s ||
+        m.mt_ns != info.mtime_ns ||
+        m.ct_s != info.ctime_s ||
+        m.ct_ns != info.ctime_ns
+}
+
+fn hash(mut st: State, mut w: tree.Walker, before: fs.Info) -> str ! Refused {
+    var f = opened(mut st, mut w)?
+    var h = sha2.new256()
+    var buf = List[byte]()
+    var total: int = 0
+    var failed = false
+    loop {
+        let n = fs.read_into(mut f, mut buf, 131072) else |e| match e {
+            eof => { break },
+            io => {
+                failed = true
+                break
+            },
+        }
+        sha2.update256(mut h, buf)
+        total += n
+    }
+    if failed {
+        fs.close(take f) else |_| {}
+        at_entry(mut st, w)
+        return source_io
+    }
+    let after = held(mut f) else |_| {
+        failed = true
+        tree.root_info(w)
+    }
+    fs.close(take f) else |_| {}
+    if failed {
+        at_entry(mut st, w)
+        return source_io
+    }
+    if after.kind != 0 ||
+        after.dev != before.dev ||
+        after.ino != before.ino ||
+        after.size != before.size ||
+        after.mtime_s != before.mtime_s ||
+        after.mtime_ns != before.mtime_ns ||
+        after.ctime_s != before.ctime_s ||
+        after.ctime_ns != before.ctime_ns ||
+        total != before.size {
+        at_entry(mut st, w)
+        return source_changed
+    }
+    sha2.to_hex(sha2.final256(take h))
+}
+
+fn regular(mut st: State, mut w: tree.Walker, p: str, info: fs.Info) -> () ! Refused {
+    var g = 0 - 1
+    if info.nlink > 1 {
+        g = find_group(st, info.dev, info.ino)
+        if g >= 0 && st.g_leader[g] {
+            if alias_moved(st, g, info) {
+                at_entry(mut st, w)
+                return source_changed
+            }
+            st.g_count[g] = st.g_count[g] + 1
+            let leader = group_path(st, g)
+            let m = group_meta(st, g)
+            let same = group_digest(st, g)
+            emit(mut st.o, p, "hardlink", m, same, "", leader, leader.bytes())
+            add(mut st, m.length)?
+            return
+        }
+    }
+    let digest = hash(mut st, mut w, info)?
+    let m = meta_of(info, info.size)
+    var group = ""
+    if info.nlink > 1 {
+        if g < 0 { g = add_group(mut st, info)? }
+        make_leader(mut st, g, p, m, digest)
+        st.g_count[g] = st.g_count[g] + 1
+        group = p
+    }
+    if info.blocks * 512 < info.size {
+        st.sparse += 1
+        eprint("SPARSE {tree.quoted(p)}")
+    }
+    emit(mut st.o, p, "file", m, digest, digest, group, List[byte]())
+    add(mut st, info.size)?
+}
+
+fn symlink(mut st: State, mut w: tree.Walker, p: str, info: fs.Info) -> () ! Refused {
+    let text = text_of(mut st, mut w)?
+    let after = record_of(mut st, mut w)?
+    if after.kind != 3 ||
+        after.dev != info.dev ||
+        after.ino != info.ino ||
+        after.ctime_s != info.ctime_s ||
+        after.ctime_ns != info.ctime_ns ||
+        text.len != info.size {
+        at_entry(mut st, w)
+        return source_changed
+    }
+    var bad = text.len > 4096
+    for b in text { if b == 0 as byte { bad = true } }
+    let _valid = str_from_utf8(text) else |_| {
+        at_entry(mut st, w)
+        return source_link_utf8
+    }
+    if bad {
+        at_entry(mut st, w)
+        return source_link_utf8
+    }
+    let digest = sha2.to_hex(sha2.sum256(text))
+    emit(mut st.o, p, "symlink", meta_of(info, text.len), digest, digest, "", text)
+    add(mut st, text.len)?
+}
+
+fn excluded(st: State, p: str) -> bool {
+    for e in st.excludes { if e == p { return true } }
+    false
+}
+
+fn entry(mut st: State, mut w: tree.Walker) -> () ! Refused {
+    let p = tree.entry_path(w)
+    if excluded(st, p) {
+        tree.block(mut w)
+        let seen = tree.look(mut w) else |_| { return }
+        if seen.kind == 0 && seen.nlink > 1 {
+            var g = find_group(st, seen.dev, seen.ino)
+            if g < 0 { g = add_group(mut st, seen)? }
+            st.g_count[g] = st.g_count[g] + 1
+        }
+        return
+    }
+    let info = record_of(mut st, mut w)?
+    if !required(info) || time_words(info.have) != time_words(st.root_have) {
+        at_entry(mut st, w)
+        return metadata_capability_unavailable
+    }
+    if info.kind != tree.kind(w) {
+        at_entry(mut st, w)
+        return source_changed
+    }
+    if info.kind == 0 {
+        regular(mut st, mut w, p, info)?
+        return
+    }
+    if info.kind == 1 {
+        emit(mut st.o, p, "dir", meta_of(info, 0), "", "", "", List[byte]())
+        add(mut st, 0)?
+        return
+    }
+    if info.kind == 3 {
+        symlink(mut st, mut w, p, info)?
+        return
+    }
+    at_entry(mut st, w)
+    if info.kind == 4 { return unsupported_fifo }
+    if info.kind == 5 { return unsupported_socket }
+    if info.kind == 6 || info.kind == 7 { return unsupported_device }
+    unsupported_type
+}
+
+fn sorted(xs: List[str]) -> List[str] {
+    var out = List[str]()
+    for x in xs {
+        var i = out.len
+        (mut out).push(x)
+        while i > 0 && x < out[i - 1] {
+            let prev = out[i - 1]
+            out[i] = prev
+            i -= 1
+        }
+        out[i] = x
+    }
+    out
+}
+
+fn walk(mut st: State, mut digest: sha2.Sha256, source: str) -> () ! Refused {
+    var w = tree.open(source, true) else |e| match e {
+        walk_gone => { return source_not_found },
+        walk_invalid => { return source_not_directory },
+        walk_denied => { return source_denied },
+        walk_io => { return source_io },
+        walk_name_utf8 => { return source_io },
+        walk_path_unsupported => { return source_io },
+        walk_directory_budget => { return source_io },
+    }
+    let root = tree.root_info(w)
+    if !required(root) {
+        tree.close(take w)
+        return metadata_capability_unavailable
+    }
+    st.root_have = root.have
+    tree.put(
+        mut st.o,
+        "{{\"record\":\"census\",\"schema\":1,\"tool_version\":\"denward 0.0.0-dev\",\"root\":",
+    )
+    tree.put_quoted(mut st.o, source)
+    tree.put(mut st.o, ",\"root_dev\":{root.dev},\"answered\":{root.have}}}\n")
+    for i in 0..st.excludes.len {
+        let e = st.excludes[i]
+        tree.put(mut st.o, "{{\"record\":\"exclusion\",\"path\":")
+        tree.put_quoted(mut st.o, e)
+        tree.put(mut st.o, ",\"reason\":\"explicit_owner_choice\",\"explicit\":true}}\n")
+    }
+    while true {
+        let more = advance(mut st, mut w)?
+        if !more { break }
+        region one {
+            entry(mut st, mut w)?
+            tree.settle(mut st.o, mut digest) else |_| { return output_io }
+        }
+    }
+    for g in 0..st.g_dev.len {
+        if st.g_leader[g] && st.g_count[g] != st.g_nlink[g] {
+            let lo = st.g_path_at[g]
+            let leader = st.g_path[lo..lo + st.g_path_len[g]]
+            at_path(mut st, leader)
+            return hardlink_outside_selection
+        }
+    }
+    tree.put(
+        mut st.o,
+        "{{\"record\":\"end\",\"file_count\":{st.files},\"logical_bytes\":{st.logical}",
+    )
+    tree.put(mut st.o, ",\"sparse_candidates\":{st.sparse}}}\n")
+    tree.flush(mut st.o, mut digest) else |_| { return output_io }
+    tree.close(take w)
+}
+
+/// Write the census of `source` to standard output; `excludes` are distinct census paths the CLI has
+/// checked. Exit 0 with a `CENSUS` line on standard error, or 1 with one named refusal there.
+pub fn run(source: str, excludes: List[str]) -> int {
+    var st = State {
+        o: tree.out(),
+        excludes: sorted(excludes),
+        fault: List[byte](),
+        faulted: false,
+        root_have: 0,
+        files: 0,
+        logical: 0,
+        sparse: 0,
+        table: List[int](),
+        g_dev: List[int](),
+        g_ino: List[int](),
+        g_nlink: List[int](),
+        g_count: List[int](),
+        g_leader: List[bool](),
+        g_path: List[byte](),
+        g_path_at: List[int](),
+        g_path_len: List[int](),
+        g_words: List[int](),
+        g_digest: List[byte](),
+    }
+    var digest = sha2.new256()
+    walk(mut st, mut digest, source) else |e| {
+        if st.faulted {
+            let at = str_from_utf8(st.fault) else ""
+            eprint("denward: refused: {e} path={tree.quoted(at)}")
+        } else {
+            eprint("denward: refused: {e}")
+        }
+        return 1
+    }
+    let hex = sha2.to_hex(sha2.final256(take digest))
+    eprint(
+        "CENSUS sha256={hex} entries={st.files} bytes={st.logical} sparse_candidates={st.sparse}",
+    )
+    0
+}
