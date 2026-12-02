@@ -763,7 +763,11 @@ pub struct Census {
 }
 
 /// census-v1's ceiling on link groups, shared by the writer and this reader.
-pub fn census_groups() -> int { 300000 }
+pub fn census_groups() -> int { 65536 }
+
+/// census-v1's ceiling on the bytes of the link groups' first paths together, shared likewise: a
+/// group keeps its first name, and a name may be 4096 bytes.
+pub fn census_group_bytes() -> int { 8388608 }
 
 /// A reader before its header.
 pub fn census_start() -> Census {
@@ -1008,7 +1012,10 @@ fn census_rules(mut c: Census, r: Record) -> () ! Errors {
     } else if t == "file" {
         c.regular += 1
         if s[24] != "" {
-            if c.leader_at.len >= census_groups() { return manifest_budget }
+            if c.leader_at.len >= census_groups() ||
+                s[10].len > census_group_bytes() - c.leaders.len {
+                return manifest_budget
+            }
             (mut c.leader_at).push(c.leaders.len)
             for b in s[10].bytes() { (mut c.leaders).push(b) }
             for k in leader_slots() { (mut c.leader_words).push(n[k]) }
