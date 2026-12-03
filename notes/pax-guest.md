@@ -151,3 +151,19 @@ The inputs went in by digest:
   - The new system's ext3 keeps nanoseconds for times the system sets itself, such as `.720569572`. The restored files kept their whole seconds.
 - **Item 4 was not run in a guest.** By design, the step plants only on a restore that compares equal, and it printed `GUEST-2 plants not-run reason=restored-not-equal`. The host rehearsal and the Linux guest-step rows stand for item 4.
 - **What would make the restore pass:** setting each directory's time after its last entry is written, deepest first and after any re-linking, and each link's time without following it. The step needs no change to check that. With such a restore, moment 2 must pass and the plants run.
+
+## The guest run after the restore was fixed
+
+A second reinstall case ran once the restore set directory and link times after their contents. It used the same step, inputs and expected files: step `4bdf7273…`, command `ebd7f75b…`, reference census `be52fe27…`, `expected-1.txt` `84fd316e…` and `expected-2.txt` `2b47dd8d…`.
+
+- **Item 1 held again.** The command ran on both systems, and the kernel logged no refusal.
+- **Item 2 held again.** Moment 1's output matched `expected-1.txt` byte for byte. `equal.py` finds the Linux reference and the moment-1 census (`efef1e7c35cb4df635b97b235ea0de23115c6c9631a1dc4ef8d287f3723df4a8`) equal.
+- **Item 3 held.** Moment 2's first compare printed `COMPARE ok entries=61 precision=ns`.
+  - All 26 directories that hold entries and all 6 links kept their times this time.
+  - `equal.py` finds the moment-1 and moment-2 censuses (`f75de3da7c37d54619cc29c065c331c60f4729f89bbe72f3f1b9b9f26868f080`) equal.
+- **Item 4 held in a guest.** Moment 2's output matched `expected-2.txt` byte for byte, ending `GUEST-2 PASS`:
+  - each of the six plants (mode, owner, mtime, content, missing, link_text) was red with exactly its own lines, eight `MISMATCH` lines in all;
+  - each plant was reverted;
+  - the last compare printed `COMPARE ok entries=61 precision=ns`.
+
+The step did not change between the two runs: the first run's 32 `mtime` mismatches were the restore's, and this run is the check of its fix.
