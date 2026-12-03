@@ -294,7 +294,7 @@ fn matched(mut st: State, mut w: tree.Walker, r: manifest.Record) -> () ! Refuse
         let text = link_text(mut w)?
         if !same_bytes(text, s[25]) { reason = "link_text" }
     }
-    if reason == "" && (n[28] != info.mtime_s || st.precision_ns && n[29] != info.mtime_ns) {
+    if reason == "" && want != 1 && (n[28] != info.mtime_s || st.precision_ns && n[29] != info.mtime_ns) {
         reason = "mtime"
     }
     if reason == "" && t == "file" && s[24] == "" && info.nlink > 1 { reason = "link_joined" }
