@@ -110,6 +110,11 @@ def main():
     for mode, program in [('release', out / 'denward'), ('default', out / 'denward-default')]:
         step('census-compare-' + mode, [sys.executable, '-I', str(ROOT / 'tests/census/check.py'), '--program', str(program), '--workspace', str(work / ('census-' + mode)), *root_rows], env)
     step('census-seam', [sys.executable, '-I', str(ROOT / 'tests/census/seam.py'), '--wolf', str(wolf), '--workspace', str(work / 'census-seam')], env)
+    # The PAX guest rows: two censuses equal but for named words; census, GNU tar, restore and
+    # compare on this host with each plant; the guest step's three moments (as root only).
+    step('census-equal-self-test', [sys.executable, '-I', str(ROOT / 'tests/census/equal.py'), '--self-test'], env)
+    step('census-rehearsal', [sys.executable, '-I', str(ROOT / 'tests/census/rehearsal.py'), '--program', str(out / 'denward'), '--workspace', str(work / 'census-rehearsal'), *root_rows], env)
+    step('census-guest-step', [sys.executable, '-I', str(ROOT / 'tests/census/guest.py'), '--program', str(out / 'denward'), '--workspace', str(work / 'census-guest'), *root_rows], env)
     step('manifest-default-and-release', [sys.executable, '-I', str(ROOT / 'tools/manifest-gate.py'), '--workspace', str(work / 'manifest')], env)
     step('age-vector-data', [sys.executable, '-I', str(ROOT / 'tools/fetch-age-vectors.py')], env)
     step('age-default-and-release', [sys.executable, '-I', str(ROOT / 'tools/age-gate.py'), '--workspace', str(work / 'age'), '--data', str(ROOT / '.work/age-vectors')], env)
