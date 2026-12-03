@@ -112,3 +112,42 @@ These results come before any guest run.
   - all 8 rehearsal rows are red with `unknown command`;
   - all 5 guest rows are red: the moments at their version line (`refusal-only`), and the equality rows on an empty census.
   - That command was built twice, once for a trial run and once for the record. The two builds have different digests, because each was given its source by an absolute path under its own output directory, and the build records the path. No claim rests on that digest.
+
+## The guest run
+
+One reinstall case ran the route:
+1. The old system was installed fresh (6.6, ext2 root), and the step's moment 1 ran there, before the backup.
+2. The new system was installed (6.9, ordered ext3 root), and the home was restored.
+3. Moment 2 ran after the restore.
+
+The inputs went in by digest:
+
+| input | sha256 |
+|---|---|
+| step | `4bdf72735df92b3593a28b72dfd4e3907e427f2fc6c08c856eb9bf15a41fafaf` |
+| command | `ebd7f75b…` |
+| reference census | `be52fe27…` |
+| `expected-1.txt` | `84fd316e…` |
+| `expected-2.txt` | `2b47dd8d…` |
+
+- **Item 1 held.** The static command ran on both systems, and the kernel logged no refusal. Its console was quiet, so the expected -ENOSYS lines for `set_robust_list` and `rseq` were not visible.
+- **Item 2 held.** At moment 1:
+  - The step's output matched `expected-1.txt` byte for byte, ending `GUEST-1 PASS`.
+  - The fixture built on 6.6 compared equal to the Linux reference: `COMPARE ok entries=61 precision=ns`.
+  - `equal.py` finds the reference and the moment-1 census (`88ea665e97419e64d7547163de3a2c4cfe93dfe9afb9b22c31cbb91517ce0de3`) equal.
+- **Item 3 was falsified, by the second falsifier named for it.** After the restore, compare printed `COMPARE failed mismatches=32`, every one `mtime`:
+  - which entries: all 26 directories that hold entries, and all 6 symbolic links;
+  - what still agreed: type, mode (set-user-ID included), owner, group, length, content, link text and hard links. `equal.py` finds the moment-1 and moment-2 censuses (`d931a972f36fcaff9ee89f940b59df476fcdf6b37a09c3e4f3a5f8b87f84fe09`) different in those 32 mtimes only;
+  - the one directory that kept its time is the empty one, `tmp`.
+
+  The new times fall in two consecutive 10 ms ticks of the unpack, plus one tick 12 seconds later. That later tick holds the two directories whose hard-linked names were made again, and the two links whose targets are absolute or climb with `..`.
+
+  The reading: the restore sets a directory's time when it makes the directory, then writes the entries, which move that time. It never sets a link's time.
+
+  The restore's own comparison reported the home identical, because it does not compare the times of directories and links.
+
+  Two side notes:
+  - The `.ssh` in the first mismatch is the fixture's own `census-fixture/.ssh`, not the account's. It comes first in path order.
+  - The new system's ext3 keeps nanoseconds for times the system sets itself, such as `.720569572`. The restored files kept their whole seconds.
+- **Item 4 was not run in a guest.** By design, the step plants only on a restore that compares equal, and it printed `GUEST-2 plants not-run reason=restored-not-equal`. The host rehearsal and the Linux guest-step rows stand for item 4.
+- **What would make the restore pass:** setting each directory's time after its last entry is written, deepest first and after any re-linking, and each link's time without following it. The step needs no change to check that. With such a restore, moment 2 must pass and the plants run.
