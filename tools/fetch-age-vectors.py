@@ -9,7 +9,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 RETRYABLE_HTTP = {429, 500, 502, 503, 504}
-RETRY_DELAYS = (1, 2)
+RETRY_DELAYS = ()
 
 
 def download(request, name):
